@@ -112,3 +112,21 @@ def test_init_gaussians_and_optimizers(tmp_path):
     names, data = read_ply(tmp_path / "scene.ply")
     rot = data[:, names.index("rot_0") : names.index("rot_3") + 1]
     np.testing.assert_allclose(np.linalg.norm(rot, axis=1), 1, rtol=1e-5)
+
+
+def test_rotation_6d_is_identity_at_rest_and_a_rotation_otherwise():
+    torch.testing.assert_close(
+        trainer.rotation_6d(torch.tensor([1.0, 0, 0, 0, 1, 0])), torch.eye(3)
+    )
+    r = trainer.rotation_6d(torch.randn(6, generator=torch.Generator().manual_seed(0)))
+    torch.testing.assert_close(r @ r.T, torch.eye(3), atol=1e-5, rtol=0)
+    assert torch.linalg.det(r).item() == pytest.approx(1, abs=1e-5)
+
+
+def test_correct_colors_ignores_a_shift_shared_by_every_image():
+    image = torch.rand((4, 5, 3), generator=torch.Generator().manual_seed(0))
+    affines = torch.zeros((3, 3, 4))
+    affines[:, :, 3] = 0.2  # すべての画像が明るい = ガウシアンの色と区別できない
+    torch.testing.assert_close(trainer.correct_colors(image, affines, 1), image)
+    affines[2, :, 3] = 0.5  # 2番目の画像だけがほかより明るい
+    assert (trainer.correct_colors(image, affines, 2) > image).all()

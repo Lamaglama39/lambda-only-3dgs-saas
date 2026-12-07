@@ -105,13 +105,13 @@ def test_train_moves_the_rendered_color_toward_the_images(tmp_path, fake_gsplat)
         opacity = torch.sigmoid(torch.tensor(data[:, names.index("opacity")]))
         return (sh0 * opacity).mean().item()
 
-    trainer.train(
+    before = trainer.train(
         tmp_path / "sfm",
         tmp_path / "before.ply",
         trainer.Config(max_steps=1),
         device="cpu",
     )
-    trainer.train(
+    after = trainer.train(
         tmp_path / "sfm",
         tmp_path / "after.ply",
         trainer.Config(max_steps=300),
@@ -121,3 +121,16 @@ def test_train_moves_the_rendered_color_toward_the_images(tmp_path, fake_gsplat)
         abs(rendered(tmp_path / "after.ply") - target)
         < abs(rendered(tmp_path / "before.ply") - target) / 2
     )
+    # 評価に回した画像(0番目)でも、学習で近づいた分だけPSNRが上がる。
+    assert after["psnr"] > before["psnr"]
+
+
+def test_train_without_evaluation_uses_every_view(tmp_path, fake_gsplat):
+    write_scene(tmp_path / "sfm", [[2, 0, 0], [-2, 0, 0], [0, 2, 0]])
+    stats = trainer.train(
+        tmp_path / "sfm",
+        tmp_path / "scene.ply",
+        trainer.Config(max_steps=10, eval_every=0),
+        device="cpu",
+    )
+    assert "psnr" not in stats
