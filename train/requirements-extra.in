@@ -1,0 +1,6 @@
+numpy
+pillow
+jaxtyping
+rich>=12
+ninja
+nvtx

@@ -1,0 +1,4 @@
+{
+  "cognitoDomain": "https://example.auth.ap-northeast-1.amazoncognito.com",
+  "clientId": "local-development"
+}

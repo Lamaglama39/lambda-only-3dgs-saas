@@ -1,0 +1,15 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+*.tfplan
+tfplan
+*.log
+build/
+node_modules/
+dist/
+__pycache__/
+.venv/
+.DS_Store
+.claude/
+.tmp/

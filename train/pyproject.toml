@@ -1,0 +1,17 @@
+# ローカルのテスト用の環境。GPUを使わない部分だけを、CPU版のtorchで確かめる。
+# イメージに入れる依存はrequirements-train.txt(ハッシュ付きのロック)を使う。
+[project]
+name = "train"
+version = "0.0.0"
+requires-python = "==3.13.*"
+dependencies = ["boto3", "numpy", "pillow", "torch"]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

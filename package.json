@@ -1,0 +1,10 @@
+{
+  "name": "lambda-only-3dgs-saas",
+  "private": true,
+  "scripts": {
+    "format": "prettier --write api convert session web"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.0"
+  }
+}
