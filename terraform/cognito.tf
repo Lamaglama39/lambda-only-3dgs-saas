@@ -42,7 +42,7 @@ resource "aws_cognito_user_pool_domain" "this" {
 }
 
 # マネージドログイン(バージョン2)は、クライアントごとにブランディングを作らないとログイン画面が表示されない。
-# 配色は画面(web/src/style.css)に合わせる。settingsはCognitoの既定値を取得して、色、ロゴ、ファビコンだけを変えたもの。
+# 配色は画面(apps/web/src/style.css)に合わせる。settingsはCognitoの既定値を取得して、色、ロゴ、ファビコンだけを変えたもの。
 resource "aws_cognito_managed_login_branding" "web" {
   user_pool_id = aws_cognito_user_pool.this.id
   client_id    = aws_cognito_user_pool_client.web.id
@@ -56,7 +56,7 @@ resource "aws_cognito_managed_login_branding" "web" {
   }
 
   asset {
-    bytes      = filebase64("${path.module}/../web/public/favicon.svg")
+    bytes      = filebase64("${path.module}/../apps/web/public/favicon.svg")
     category   = "FAVICON_SVG"
     color_mode = "LIGHT"
     extension  = "SVG"

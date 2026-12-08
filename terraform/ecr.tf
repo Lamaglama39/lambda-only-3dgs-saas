@@ -11,8 +11,8 @@ locals {
     train = {
       source_dir = "train"
       base_image = var.python_base_image
-      # 土台(train/base.Dockerfile)のタグ。土台と依存が変わったときだけ、gsplatのコンパイル(約90分)をやり直す。
-      base_tag = "base-${substr(sha256(join(",", [for f in ["base.Dockerfile", "requirements-torch.txt", "requirements-extra.txt"] : filesha256("${path.module}/../train/${f}")])), 0, 12)}"
+      # 土台(apps/train/base.Dockerfile)のタグ。土台と依存が変わったときだけ、gsplatのコンパイル(約90分)をやり直す。
+      base_tag = "base-${substr(sha256(join(",", [for f in ["base.Dockerfile", "requirements-torch.txt", "requirements-extra.txt"] : filesha256("${path.module}/../apps/train/${f}")])), 0, 12)}"
       # gsplatのCUDA拡張のコンパイルにメモリを使うためLARGE(15 GB)。
       compute_type = "BUILD_GENERAL1_LARGE"
       functions    = [local.function_names.train]

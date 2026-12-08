@@ -115,11 +115,11 @@ resource "aws_lambdaweb_resource_policy" "api" {
   })
 }
 
-### 画面(静的ファイル)。make buildでweb/distを作ってから使う。
+### 画面(静的ファイル)。make buildでapps/web/distを作ってから使う。
 
 locals {
-  web_dist = "${path.module}/../web/dist"
-  # config.jsonはローカル用のもの(web/public)なので置かず、Terraformで作ったものを置く。
+  web_dist = "${path.module}/../apps/web/dist"
+  # config.jsonはローカル用のもの(apps/web/public)なので置かず、Terraformで作ったものを置く。
   web_files = setsubtract(fileset(local.web_dist, "**"), ["config.json"])
   content_types = {
     html = "text/html"

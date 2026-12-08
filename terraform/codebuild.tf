@@ -5,7 +5,7 @@ data "archive_file" "image_source" {
   for_each = local.images
 
   type        = "zip"
-  source_dir  = "${path.module}/../${each.value.source_dir}"
+  source_dir  = "${path.module}/../apps/${each.value.source_dir}"
   output_path = "${path.module}/../build/source-${each.key}.zip"
   excludes    = [".venv", ".venv/**", "node_modules", "node_modules/**", "tests", "tests/**", "test", "test/**", "**/__pycache__/**", ".pytest_cache/**", ".ruff_cache/**"]
 }
