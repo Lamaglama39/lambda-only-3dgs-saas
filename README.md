@@ -9,16 +9,16 @@
 
 | 役割 | 動かす場所 | ディレクトリ |
 | --- | --- | --- |
-| 画面 | CloudFront + S3 | `web/`(Vite、TypeScript、Spark) |
+| 画面 | CloudFront + S3 | `apps/web/`(Vite、TypeScript、Spark) |
 | WAF | CloudFront(マネージドルール、IP制御) | `terraform/waf.tf` |
-| API | Web Functions | `api/`(Node.js 24、Hono) |
-| パイプラインの起動 | Event Functions | `pipeline/src/start.py` |
-| パイプラインの制御 | durable functions | `pipeline/src/orchestrator.py` |
-| フレーム抽出 | Event Functions(コンテナ) | `pipeline/src/extract.py`(OpenCV) |
-| カメラ位置推定 | Event Functions(コンテナ) | `pipeline/src/sfm.py`(pycolmap、CPU) |
-| 学習 | Managed Instances(GPU、g6.xlarge) | `train/`(gsplat) |
-| 変換(.ply → .sog) | Event Functions(コンテナ) | `convert/`(splat-transform) |
-| 切り抜きの編集 | MicroVMs | `session/`(WebSocket) |
+| API | Web Functions | `apps/api/`(Node.js 24、Hono) |
+| パイプラインの起動 | Event Functions | `apps/pipeline/src/start.py` |
+| パイプラインの制御 | durable functions | `apps/pipeline/src/orchestrator.py` |
+| フレーム抽出 | Event Functions(コンテナ) | `apps/pipeline/src/extract.py`(OpenCV) |
+| カメラ位置推定 | Event Functions(コンテナ) | `apps/pipeline/src/sfm.py`(pycolmap、CPU) |
+| 学習 | Managed Instances(GPU、g6.xlarge) | `apps/train/`(gsplat) |
+| 変換(.ply → .sog) | Event Functions(コンテナ) | `apps/convert/`(splat-transform) |
+| 切り抜きの編集 | MicroVMs | `apps/session/`(WebSocket) |
 | インフラ | Terraform | `terraform/` |
 
 処理の流れは次のとおりです。
@@ -76,7 +76,7 @@ terraform apply -var deploy_gpu_function=true
 ```
 
 コンテナイメージは、`terraform apply`の中でCodeBuildがビルドします(Terraform actionsの`aws_codebuild_start_build`)。
-学習のイメージは、土台(`train/base.Dockerfile`。torch、依存、gsplat)と、学習のコード(`train/Dockerfile`)に分けてビルドします。
+学習のイメージは、土台(`apps/train/base.Dockerfile`。torch、依存、gsplat)と、学習のコード(`apps/train/Dockerfile`)に分けてビルドします。
 土台はgsplatのCUDA拡張をコンパイルするので約90分かかりますが、土台と依存を変えない限り作り直しません。学習のコードだけの変更は数分で終わります。
 
 ### アクセスの制限(WAF)
@@ -174,7 +174,7 @@ PythonとNode.jsの依存はロックしています。公開から7日以上経
 make lock
 ```
 
-学習のイメージのtorchとCUDAの依存(`train/requirements-torch.txt`)は、Lambda Managed InstancesのGPUを検証したときのロックをそのまま使っています。
+学習のイメージのtorchとCUDAの依存(`apps/train/requirements-torch.txt`)は、Lambda Managed InstancesのGPUを検証したときのロックをそのまま使っています。
 
 ## 割り切り
 

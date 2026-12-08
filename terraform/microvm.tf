@@ -2,7 +2,7 @@
 
 data "archive_file" "session" {
   type        = "zip"
-  source_dir  = "${path.module}/../session"
+  source_dir  = "${path.module}/../apps/session"
   output_path = "${path.module}/../build/session.zip"
   excludes    = ["node_modules", "node_modules/**", "test", "test/**"]
 }

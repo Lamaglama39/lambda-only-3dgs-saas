@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "build": "esbuild src/server.mjs --bundle --platform=node --target=node24 --format=cjs --outfile=../build/api/index.js",
+    "build": "esbuild src/server.mjs --bundle --platform=node --target=node24 --format=cjs --outfile=../../build/api/index.js",
     "dev": "node src/server.mjs"
   },
   "dependencies": {

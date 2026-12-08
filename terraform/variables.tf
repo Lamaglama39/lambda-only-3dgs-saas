@@ -75,7 +75,7 @@ variable "node_base_image" {
 }
 
 variable "microvm_base_image_name" {
-  description = "MicroVMのLambda管理のベースイメージ(OSとサービスの部品)。コンテナのベースイメージはsession/Dockerfileで指定する。"
+  description = "MicroVMのLambda管理のベースイメージ(OSとサービスの部品)。コンテナのベースイメージはapps/session/Dockerfileで指定する。"
   type        = string
   default     = "al2023-1"
 }
