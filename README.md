@@ -76,7 +76,8 @@ terraform apply -var deploy_gpu_function=true
 ```
 
 コンテナイメージは、`terraform apply`の中でCodeBuildがビルドします(Terraform actionsの`aws_codebuild_start_build`)。
-学習のイメージはgsplatのCUDA拡張をコンパイルするので、ビルドに時間がかかります。
+学習のイメージは、土台(`train/base.Dockerfile`。torch、依存、gsplat)と、学習のコード(`train/Dockerfile`)に分けてビルドします。
+土台はgsplatのCUDA拡張をコンパイルするので約90分かかりますが、土台と依存を変えない限り作り直しません。学習のコードだけの変更は数分で終わります。
 
 ### アクセスの制限(WAF)
 
