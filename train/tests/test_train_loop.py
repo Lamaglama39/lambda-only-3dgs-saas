@@ -41,13 +41,18 @@ def fake_gsplat(monkeypatch):
         sh_degree,
         packed,
     ):
-        # 本物の代わりに、平均色を全画素に塗る(パラメーターまで勾配が流れればよい)。
+        # 本物の代わりに、平均色と平均の不透明度を全画素に塗る(パラメーターまで勾配が流れればよい)。
         color = (
             (colors[:, 0, :] * opacities[:, None]).mean(0)
             + scales.mean() * 0
             + quats.mean() * 0
         )
-        return color.expand(1, height, width, 3), None, {"sh_degree": sh_degree}
+        alpha = opacities.mean()[None]
+        return (
+            color.expand(1, height, width, 3),
+            alpha.expand(1, height, width, 1),
+            {"sh_degree": sh_degree},
+        )
 
     def make_strategy(cap_max):
         strategies.append(FakeStrategy(cap_max))
@@ -134,3 +139,25 @@ def test_train_without_evaluation_uses_every_view(tmp_path, fake_gsplat):
         device="cpu",
     )
     assert "psnr" not in stats
+
+
+def test_train_with_masks_makes_the_background_transparent(tmp_path, fake_gsplat):
+    # 背景を黒くした画像(マスクはすべて背景)。マスクがなければ黒く塗るだけで済むが、
+    # マスクがあれば背景の色が毎回変わるので、ガウシアンを透明にするしかない。
+    def mean_opacity(path):
+        names, data = read_ply(path)
+        return torch.sigmoid(torch.tensor(data[:, names.index("opacity")])).mean()
+
+    opacities = []
+    for name, masks in [("plain", False), ("masked", True)]:
+        write_scene(
+            tmp_path / name, [[2, 0, 0], [-2, 0, 0], [0, 2, 0]], value=0, masks=masks
+        )
+        trainer.train(
+            tmp_path / name,
+            tmp_path / f"{name}.ply",
+            trainer.Config(max_steps=300),
+            device="cpu",
+        )
+        opacities.append(mean_opacity(tmp_path / f"{name}.ply"))
+    assert opacities[1] < opacities[0] / 2

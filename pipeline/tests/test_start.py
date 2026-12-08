@@ -13,14 +13,16 @@ class ConditionalCheckFailed(Exception):
 class FakeDynamo:
     exceptions = SimpleNamespace(ConditionalCheckFailedException=ConditionalCheckFailed)
 
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, attributes=None):
         self.fail = fail
+        self.attributes = attributes or {}
         self.calls = []
 
     def update_item(self, **kwargs):
         self.calls.append(kwargs)
         if self.fail:
             raise ConditionalCheckFailed()
+        return {"Attributes": self.attributes}
 
 
 class FakeLambda:
@@ -48,7 +50,15 @@ def test_start_queues_scene_and_invokes_orchestrator(fake_clients):
     assert call["FunctionName"] == "orchestrator:live"
     assert call["InvocationType"] == "Event"
     assert call["DurableExecutionName"] == SCENE
-    assert json.loads(call["Payload"]) == {"sceneId": SCENE}
+    assert json.loads(call["Payload"]) == {"sceneId": SCENE, "cutout": False}
+
+
+def test_start_passes_the_cutout_choice(fake_clients):
+    lam = FakeLambda()
+    dynamo = FakeDynamo(attributes={"cutout": {"BOOL": True}})
+    fake_clients(dynamodb=dynamo, **{"lambda": lam})
+    start.handler(s3_event(f"uploads/{SCENE}/video"), None)
+    assert json.loads(lam.calls[0]["Payload"])["cutout"] is True
 
 
 def test_start_skips_scene_that_is_not_uploading(fake_clients):

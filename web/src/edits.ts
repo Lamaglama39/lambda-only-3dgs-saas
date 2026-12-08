@@ -3,10 +3,12 @@
 export type Vec3 = [number, number, number];
 export type CropOp = { kind: "crop"; min: Vec3; max: Vec3 };
 /**
- * Where the viewer starts. "orbit" scenes were captured by walking around a subject and are framed from outside;
- * "inside" scenes were captured by turning around on the spot and start at the capture position, facing the first frame.
+ * Where the viewer starts. "orbit" scenes were captured by walking around a subject and start at the first frame,
+ * facing the subject (older scenes without a position are framed from outside); "inside" scenes were captured by
+ * turning around on the spot and start at the capture position, facing the first frame.
  */
-export type StartView = { mode: "orbit" } | { mode: "inside"; position: Vec3; target: Vec3 };
+export type StartView =
+  { mode: "orbit"; position?: Vec3; target?: Vec3 } | { mode: "inside"; position: Vec3; target: Vec3 };
 
 export type ServerMessage =
   | { type: "state"; ops: CropOp[]; revision: number; participants: number }

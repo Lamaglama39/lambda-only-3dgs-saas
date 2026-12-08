@@ -14,6 +14,8 @@ class View:
     image: np.ndarray  # [H, W, 3] uint8
     K: np.ndarray  # [3, 3]
     world_to_camera: np.ndarray  # [4, 4]
+    # [H, W] uint8, 255 on the subject. Only scenes cut out from their background have one.
+    mask: np.ndarray | None = None
 
 
 def load_scene(root: Path) -> tuple[list[View], np.ndarray]:
@@ -31,7 +33,11 @@ def load_scene(root: Path) -> tuple[list[View], np.ndarray]:
         )
         world_to_camera = np.eye(4, dtype=np.float32)
         world_to_camera[:3] = np.array(camera["worldToCamera"], np.float32)
-        views.append(View(camera["name"], image, K, world_to_camera))
+        mask_path = root / "masks" / camera["name"]
+        mask = (
+            np.array(Image.open(mask_path).convert("L")) if mask_path.exists() else None
+        )
+        views.append(View(camera["name"], image, K, world_to_camera, mask))
     points = np.load(root / "points.npy").astype(np.float32)
     return views, points
 

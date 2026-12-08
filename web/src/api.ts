@@ -6,6 +6,8 @@ export type SceneStatus =
 export type Scene = {
   sceneId: string;
   title: string;
+  /** Whether everything but the subject was cut out (chosen at upload). */
+  cutout?: boolean;
   status: SceneStatus;
   progress?: number;
   error?: string;
@@ -52,8 +54,11 @@ export function createApi(getToken: () => Promise<string | null>) {
 
   return {
     listScenes: () => call<{ scenes: Scene[] }>("/scenes"),
-    createScene: (title: string) =>
-      call<{ scene: Scene; upload: PresignedPost }>("/scenes", { method: "POST", body: JSON.stringify({ title }) }),
+    createScene: (title: string, cutout: boolean) =>
+      call<{ scene: Scene; upload: PresignedPost }>("/scenes", {
+        method: "POST",
+        body: JSON.stringify({ title, cutout }),
+      }),
     getScene: (id: string) => call<SceneDetail>(`/scenes/${id}`),
     updateScene: (id: string, fields: { title: string }) =>
       call<{ scene: Scene }>(`/scenes/${id}`, { method: "PATCH", body: JSON.stringify(fields) }),

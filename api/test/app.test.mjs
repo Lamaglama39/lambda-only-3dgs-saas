@@ -75,13 +75,21 @@ describe("scenes", () => {
     expect(res.status).toBe(201);
     const { scene: created, upload } = await res.json();
     const item = ddbMock.commandCalls(PutCommand)[0].args[0].input.Item;
-    expect(item).toMatchObject({ ownerId: "alice", title: "desk", status: "UPLOADING" });
+    expect(item).toMatchObject({ ownerId: "alice", title: "desk", cutout: false, status: "UPLOADING" });
     expect(created.sceneId).toBe(item.sceneId);
     expect(upload.url).toContain("data");
     expect(upload.fields.key).toBe(`uploads/${item.sceneId}/video`);
     const policy = JSON.parse(Buffer.from(upload.fields.Policy, "base64").toString());
     expect(policy.conditions).toContainEqual(["content-length-range", 1, 500 * 1024 * 1024]);
     expect(policy.conditions).toContainEqual(["starts-with", "$Content-Type", "video/"]);
+  });
+
+  it("stores the cutout choice only when it is exactly true", async () => {
+    ddbMock.on(PutCommand).resolves({});
+    await request("/scenes", { method: "POST", body: { title: "pot", cutout: true } });
+    await request("/scenes", { method: "POST", body: { title: "pot", cutout: "yes" } });
+    const items = ddbMock.commandCalls(PutCommand).map((call) => call.args[0].input.Item);
+    expect(items.map((item) => item.cutout)).toEqual([true, false]);
   });
 
   it("requires a title", async () => {

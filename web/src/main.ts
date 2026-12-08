@@ -113,6 +113,18 @@ function uploadForm(api: Api): HTMLFormElement {
     maxLength: 100,
     ariaLabel: "シーンの名前",
   });
+  const cutout = el("input", { type: "checkbox", name: "cutout" });
+  const cutoutLabel = el(
+    "label",
+    { className: "check" },
+    cutout,
+    el(
+      "span",
+      {},
+      el("strong", {}, "背景を消して物体だけにする"),
+      "カメラを固定して物体を回した動画(ろくろ撮影)は選んでください。周りの景色は消えます",
+    ),
+  );
   const submit = el("button", { className: "button primary", type: "submit", disabled: true }, "アップロード");
   const bar = el("span");
   const progress = el("div", { className: "progress", hidden: true }, bar);
@@ -122,6 +134,7 @@ function uploadForm(api: Api): HTMLFormElement {
     { className: "dropzone" },
     fileInput,
     pick,
+    cutoutLabel,
     el("div", { className: "row" }, title, submit),
     progress,
     status,
@@ -162,7 +175,7 @@ function uploadForm(api: Api): HTMLFormElement {
     submit.disabled = true;
     progress.hidden = false;
     try {
-      const { scene, upload } = await api.createScene(title.value);
+      const { scene, upload } = await api.createScene(title.value, cutout.checked);
       await uploadVideo(upload, video, (ratio) => {
         bar.style.width = `${Math.round(ratio * 100)}%`;
         status.textContent = `アップロード中 ${Math.round(ratio * 100)}%`;
@@ -405,8 +418,10 @@ async function showScene(api: Api, id: string): Promise<void> {
   function savePreview(): void {
     if (!detail.needsPreview) return;
     // Sparkは読み込んだ後に描く順番を並べ替えるので、少し待ってから写す。その間に視点を動かされたら、次の表示まで待つ。
+    // 裏のタブでは描画が止まり、何も写っていない画像が保存されていたので、実際に描いたフレームが溜まるまで待ち直す。
     timer = window.setTimeout(async () => {
       if (!viewer || viewer.interacted || session) return;
+      if (viewer.framesSinceLoad < 60) return savePreview();
       try {
         const image = await viewer.capture();
         const { upload } = await api.createPreviewUpload(id);
@@ -443,7 +458,10 @@ async function showScene(api: Api, id: string): Promise<void> {
       document.title = `${scene.title} | Lambda Splat`;
       restore();
     };
-    input.onkeydown = (event) => event.key === "Escape" && restore();
+    // on〜のハンドラーがfalseを返すとイベントが取り消されるので、値を返さない(Escape以外のキーが入力できなかった)。
+    input.onkeydown = (event) => {
+      if (event.key === "Escape") restore();
+    };
     head.replaceChildren(form);
     input.select();
   };
@@ -464,6 +482,7 @@ function facts(scene: Scene): HTMLElement {
     ["完了", formatDate(scene.completedAt)],
     ["処理時間", elapsed],
     ["フレーム", scene.frameCount ? `${scene.frameCount}枚` : "—"],
+    ["背景", scene.cutout ? "消す(物体だけ)" : "残す"],
   ];
   return el(
     "dl",

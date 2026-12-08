@@ -94,6 +94,8 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
       sceneId: randomUUID(),
       ownerId: c.get("userId"),
       title,
+      // 物体だけを切り抜くか(ろくろ撮影など)。extractが背景を黒にする。
+      cutout: body.cutout === true,
       status: "UPLOADING",
       createdAt: now,
       updatedAt: now,
@@ -293,8 +295,8 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
 const previewKey = (sceneId) => `scenes/${sceneId}/output/preview.jpg`;
 
 function publicScene(item) {
-  const { sceneId, title, status, progress, error, frameCount, createdAt, uploadedAt, completedAt, updatedAt } = item;
-  return { sceneId, title, status, progress, error, frameCount, createdAt, uploadedAt, completedAt, updatedAt };
+  const { sceneId, title, cutout, status, progress, error, frameCount, createdAt, uploadedAt, completedAt, updatedAt } = item; // prettier-ignore
+  return { sceneId, title, cutout, status, progress, error, frameCount, createdAt, uploadedAt, completedAt, updatedAt }; // prettier-ignore
 }
 
 /** Content-Disposition that saves the file under the given name, encoded per RFC 5987 so Japanese titles work. */

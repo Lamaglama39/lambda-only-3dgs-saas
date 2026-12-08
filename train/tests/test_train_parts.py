@@ -57,14 +57,18 @@ def test_write_ply_uses_the_3dgs_layout(tmp_path):
     assert data[0, column["rot_0"]] == 1.0
 
 
-def write_scene(root, centers):
-    (root / "images").mkdir(parents=True)
+def write_scene(root, centers, value=128, masks=False):
+    """Write a scene of flat gray images; with masks, every pixel is marked as background."""
+    for folder in ("images", "masks"):
+        (root / folder).mkdir(parents=True)
     images = []
     for i, center in enumerate(centers):
         name = f"frame_{i:05d}.jpg"
-        Image.fromarray(np.full((48, 64, 3), 128, np.uint8)).save(
+        Image.fromarray(np.full((48, 64, 3), value, np.uint8)).save(
             root / "images" / name
         )
+        if masks:
+            Image.fromarray(np.zeros((48, 64), np.uint8)).save(root / "masks" / name)
         world_to_camera = np.hstack([np.eye(3), -np.asarray(center, float)[:, None]])
         images.append(
             {"name": name, "width": 64, "height": 48, "fx": 50, "fy": 50, "cx": 32, "cy": 24,
@@ -82,9 +86,15 @@ def test_load_scene_and_scale(tmp_path):
     write_scene(tmp_path, [[2, 0, 0], [-2, 0, 0], [0, 2, 0], [0, -2, 0]])
     views, points = scene.load_scene(tmp_path)
     assert len(views) == 4 and points.shape == (200, 6)
-    assert views[0].image.shape == (48, 64, 3)
+    assert views[0].image.shape == (48, 64, 3) and views[0].mask is None
     np.testing.assert_allclose(scene.camera_centers(views)[0], [2, 0, 0], atol=1e-6)
     assert scene.scene_scale(views) == pytest.approx(2.2)
+
+
+def test_load_scene_reads_masks(tmp_path):
+    write_scene(tmp_path, [[2, 0, 0], [-2, 0, 0]], masks=True)
+    views, _ = scene.load_scene(tmp_path)
+    assert views[0].mask.shape == (48, 64) and not views[0].mask.any()
 
 
 def test_knn_distance():

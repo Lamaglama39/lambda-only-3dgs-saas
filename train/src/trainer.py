@@ -132,6 +132,9 @@ def train(
     state = strategy.initialize_state()
 
     images = [torch.from_numpy(v.image).to(device) for v in views]
+    masks = [
+        None if v.mask is None else torch.from_numpy(v.mask).to(device) for v in views
+    ]
     Ks = [torch.from_numpy(v.K).to(device) for v in views]
     viewmats = [torch.from_numpy(v.world_to_camera).to(device) for v in views]
     rng = np.random.default_rng(config.seed)
@@ -156,7 +159,7 @@ def train(
 
     def render(viewmat: torch.Tensor, K: torch.Tensor, image: torch.Tensor, step: int):
         height, width = image.shape[:2]
-        renders, _, info = rasterization(
+        renders, alphas, info = rasterization(
             means=params["means"],
             quats=params["quats"],
             scales=torch.exp(params["scales"]),
@@ -169,7 +172,7 @@ def train(
             sh_degree=min(step // config.sh_degree_interval, config.sh_degree),
             packed=False,
         )
-        return renders[0], info
+        return renders[0], alphas[0], info
 
     step = 0
     for step in range(config.max_steps):
@@ -181,9 +184,15 @@ def train(
         correction = torch.eye(4, device=device)
         correction[:3, :3] = rotation_6d(pose_r[j] + identity_6d)
         correction[:3, 3] = pose_t[j]
-        rendered, info = render(correction @ viewmats[i], Ks[i], images[i], step)
+        rendered, alpha, info = render(correction @ viewmats[i], Ks[i], images[i], step)
         prediction = correct_colors(rendered, affines, j)
         target = images[i].float() / 255.0
+        if masks[i] is not None:
+            # 切り抜いた画像の黒い背景にそのまま合わせると、黒く不透明なガウシアンが背景では誤差にならず、
+            # MCMCがそれを増やして物体が消えた。背景を毎回ランダムな色にして、背景に残るガウシアンを誤差にする。
+            background = torch.tensor(rng.random(3), dtype=torch.float32, device=device)
+            prediction = prediction + (1 - alpha) * background
+            target = target + (1 - masks[i].float()[..., None] / 255.0) * background
         loss = (1 - config.ssim_lambda) * (prediction - target).abs().mean()
         loss = loss + config.ssim_lambda * (
             1 - ssim(prediction.permute(2, 0, 1)[None], target.permute(2, 0, 1)[None])
@@ -213,7 +222,7 @@ def train(
     psnrs = []
     with torch.no_grad():
         for i in held_out:
-            rendered, _ = render(viewmats[i], Ks[i], images[i], step)
+            rendered, _, _ = render(viewmats[i], Ks[i], images[i], step)
             mse = ((rendered.clamp(0, 1) - images[i].float() / 255.0) ** 2).mean()
             psnrs.append(-10 * math.log10(max(mse.item(), 1e-10)))
 

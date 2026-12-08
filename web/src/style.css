@@ -235,6 +235,29 @@ main {
   text-decoration: underline;
 }
 
+.dropzone .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.dropzone .check input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.dropzone .check span {
+  color: var(--muted);
+}
+
+.dropzone .check strong {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .dropzone .row {
   display: flex;
   gap: 10px;
