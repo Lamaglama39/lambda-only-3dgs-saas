@@ -4,7 +4,7 @@ export UV_CACHE_DIR
 
 NODE_PACKAGES := apps/api apps/convert apps/session apps/web
 PIP_LOCK := --generate-hashes --python-version 3.13 --python-platform x86_64-manylinux_2_28 \
-	--only-binary :all: --exclude-newer "7 days" --no-header --no-annotate
+	--only-binary :all: --no-header --no-annotate
 
 .PHONY: build test fmt lock install user
 
@@ -53,7 +53,7 @@ user:
 		--query User.UserStatus --output text
 	@echo "ログインするURL：$$(terraform -chdir=terraform output -raw url)"
 
-## 依存のロックを作り直す。公開から7日以上経った版だけを使う。
+## 依存のロックを作り直す。公開から7日以上経った版だけを使う(uv.tomlのexclude-newer)。
 lock:
 	cd apps/pipeline && uv pip compile requirements-cpu.in $(PIP_LOCK) -o requirements-cpu.txt
 	cd apps/pipeline && uv pip compile requirements-zip.in $(PIP_LOCK) -o requirements-zip.txt

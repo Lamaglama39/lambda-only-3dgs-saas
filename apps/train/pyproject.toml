@@ -9,9 +9,6 @@ dependencies = ["boto3", "numpy", "pillow", "torch"]
 [dependency-groups]
 dev = ["pytest", "ruff"]
 
-[tool.uv]
-package = false
-
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

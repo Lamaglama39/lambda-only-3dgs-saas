@@ -26,7 +26,9 @@ Pythonはruff、Node.jsとTypeScriptはPrettier、Terraformは`terraform fmt`で
 
 ## 依存のロック
 
-PythonとNode.jsの依存はロックしています。公開から7日以上経った版だけを使います。
+PythonとNode.jsの依存はロックしています。公開直後の版を避けるため、公開から7日以上経った版だけを使います(uvはリポジトリの直下の`uv.toml`の`exclude-newer`、npmは`package.json`がある各フォルダの`.npmrc`の`min-release-age`)。
+
+Pythonのロック(`requirements-*.txt`)は次のコマンドで作り直します。Node.jsのロックは各フォルダの`package-lock.json`です。
 
 ```bash
 make lock
