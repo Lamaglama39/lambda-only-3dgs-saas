@@ -75,5 +75,20 @@ resource "aws_cloudformation_stack" "microvm_image" {
     update = "60m"
   }
 
+  # APIが起動したMicroVMはTerraformの管理外で、止まっていないもの(一時停止中も含む)が残るとイメージを消せず、
+  # destroyがDELETE_FAILEDで止まった。消す前に、このイメージのMicroVMをすべて止め、止まるまで待つ。
+  provisioner "local-exec" {
+    when = destroy
+    environment = {
+      AWS_REGION = split(":", self.outputs.ImageArn)[3]
+      IMAGE_ARN  = self.outputs.ImageArn
+    }
+    command = <<-EOT
+      active() { aws lambda-microvms list-microvms --query "items[?imageArn=='$IMAGE_ARN' && state!='TERMINATED'].microvmId" --output text; }
+      for id in $(active); do aws lambda-microvms terminate-microvm --microvm-identifier "$id"; done
+      for i in $(seq 30); do [ -z "$(active)" ] && break; sleep 5; done
+    EOT
+  }
+
   depends_on = [aws_iam_role_policy.microvm_build]
 }
