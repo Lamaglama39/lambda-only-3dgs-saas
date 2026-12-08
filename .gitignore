@@ -30,12 +30,13 @@ __pycache__/
 *.log
 
 # 撮影した動画と、生成した3Dシーンやモデル(個人や撮影場所が写るので入れない)
-*.mp4
-*.mov
-*.ply
-*.sog
-*.spz
-*.onnx
+# iPhoneの.MOVなど大文字の拡張子もあり、Linuxでは大文字と小文字を区別するので、どちらにも合わせる。
+*.[mM][pP]4
+*.[mM][oO][vV]
+*.[pP][lL][yY]
+*.[sS][oO][gG]
+*.[sS][pP][zZ]
+*.[oO][nN][nN][xX]
 
 # 手元の環境と作業メモ
 .DS_Store
