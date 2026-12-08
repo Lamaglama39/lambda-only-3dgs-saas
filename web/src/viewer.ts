@@ -25,6 +25,8 @@ export class Viewer {
   private bounds: THREE.Box3 | null = null;
   /** Whether the user has moved the camera since the scene was framed. */
   interacted = false;
+  /** Frames drawn since the scene was loaded. Browsers do not draw in background tabs. */
+  framesSinceLoad = 0;
 
   constructor(
     private container: HTMLElement,
@@ -43,6 +45,7 @@ export class Viewer {
     this.renderer.setAnimationLoop(() => {
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
+      this.framesSinceLoad++;
     });
   }
 
@@ -65,6 +68,7 @@ export class Viewer {
     const bounds = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
     this.bounds = bounds;
     this.frame(bounds);
+    this.framesSinceLoad = 0;
     return bounds;
   }
 
@@ -126,10 +130,10 @@ export class Viewer {
     const world = bounds.clone().applyMatrix4(this.mesh!.matrixWorld);
     const center = world.getCenter(new THREE.Vector3());
     const size = world.getSize(new THREE.Vector3()).length();
+    const toWorld = (v: Vec3) => new THREE.Vector3(...v).applyMatrix4(this.mesh!.matrixWorld);
     if (this.startView.mode === "inside") {
       // 自分を中心に回って撮ったシーンは、撮影した位置から最初のフレームの方向を見る。
       // OrbitControlsは注視点の周りを回るので、注視点をすぐ前に置いてその場で見回す操作にし、右ドラッグは床と平行に動かす。
-      const toWorld = (v: Vec3) => new THREE.Vector3(...v).applyMatrix4(this.mesh!.matrixWorld);
       const position = toWorld(this.startView.position);
       const direction = toWorld(this.startView.target).sub(position).normalize();
       this.camera.position.copy(position);
@@ -139,9 +143,15 @@ export class Viewer {
       this.controls.enableZoom = false;
       return;
     }
-    // シーンは重力の向きに合わせてあるので(sfmのalign_up)、被写体と同じ高さから水平に見る。
-    this.camera.position.copy(center).add(new THREE.Vector3(0, 0, size * 0.8));
-    this.controls.target.copy(center);
+    if (this.startView.position && this.startView.target) {
+      // 最初のフレームを撮った位置から被写体(全カメラの視線が集まる点)を見る。
+      this.camera.position.copy(toWorld(this.startView.position));
+      this.controls.target.copy(toWorld(this.startView.target));
+    } else {
+      // 位置のない古いシーン。重力の向きに合わせてあるので(sfmのalign_up)、被写体と同じ高さから水平に見る。
+      this.camera.position.copy(center).add(new THREE.Vector3(0, 0, size * 0.8));
+      this.controls.target.copy(center);
+    }
     this.controls.screenSpacePanning = true;
     this.controls.panSpeed = 1;
     this.controls.enableZoom = true;

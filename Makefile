@@ -9,7 +9,7 @@ PIP_LOCK := --generate-hashes --python-version 3.13 --python-platform x86_64-man
 .PHONY: build test fmt lock install user
 
 ## terraform applyの前に実行する。Terraformはここで作ったファイルをzipにしてアップロードする。
-build: install build/pipeline-zip build/api/index.js web/dist/index.html
+build: install build/pipeline-zip/orchestrator.py build/api/index.js web/dist/index.html
 
 install:
 	cd pipeline && uv sync
@@ -17,11 +17,13 @@ install:
 	for p in $(NODE_PACKAGES); do (cd $$p && npm ci --cache $(NPM_CACHE) --ignore-scripts --no-audit --no-fund) || exit 1; done
 
 # startとorchestratorのzip。依存は純粋なPythonだけなので、手元(macOS)でもLinux向けと同じものが入る。
-build/pipeline-zip: pipeline/requirements-zip.txt pipeline/src/*.py
-	rm -rf $@ && mkdir -p $@
-	uv pip install --target $@ --require-hashes --no-deps --only-binary :all: \
+# 依存の取得に失敗すると空のフォルダが残り、フォルダを目標にしていたときは次のmakeで飛ばされて空のzipになった。
+# 最後にコピーするファイルを目標にする。
+build/pipeline-zip/orchestrator.py: pipeline/requirements-zip.txt pipeline/src/*.py
+	rm -rf $(@D) && mkdir -p $(@D)
+	uv pip install --target $(@D) --require-hashes --no-deps --only-binary :all: \
 		--python-version 3.13 --python-platform x86_64-manylinux_2_28 -r pipeline/requirements-zip.txt
-	cp pipeline/src/common.py pipeline/src/start.py pipeline/src/orchestrator.py $@/
+	cp pipeline/src/common.py pipeline/src/start.py pipeline/src/orchestrator.py $(@D)/
 
 build/api/index.js: api/src/*.mjs api/package-lock.json
 	cd api && npm run build

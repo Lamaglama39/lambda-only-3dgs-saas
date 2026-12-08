@@ -4,12 +4,15 @@ locals {
     pipeline = {
       source_dir   = "pipeline"
       base_image   = var.python_base_image
+      base_tag     = null
       compute_type = "BUILD_GENERAL1_MEDIUM"
       functions    = [local.function_names.extract, local.function_names.sfm]
     }
     train = {
       source_dir = "train"
       base_image = var.python_base_image
+      # 土台(train/base.Dockerfile)のタグ。土台と依存が変わったときだけ、gsplatのコンパイル(約90分)をやり直す。
+      base_tag = "base-${substr(sha256(join(",", [for f in ["base.Dockerfile", "requirements-torch.txt", "requirements-extra.txt"] : filesha256("${path.module}/../train/${f}")])), 0, 12)}"
       # gsplatのCUDA拡張のコンパイルにメモリを使うためLARGE(15 GB)。
       compute_type = "BUILD_GENERAL1_LARGE"
       functions    = [local.function_names.train]
@@ -17,6 +20,7 @@ locals {
     convert = {
       source_dir   = "convert"
       base_image   = var.node_base_image
+      base_tag     = null
       compute_type = "BUILD_GENERAL1_MEDIUM"
       functions    = [local.function_names.convert]
     }
@@ -45,17 +49,31 @@ resource "aws_ecr_lifecycle_policy" "this" {
   for_each = aws_ecr_repository.this
 
   repository = each.value.name
+  # 土台(base-)は学習のイメージのビルドで使い続けるので、別の規則で残す。上の規則に当たったイメージは下の規則で消えない。
   policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "Keep the latest 5 images"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = 5
-      }
-      action = { type = "expire" }
-    }]
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep the latest 3 base images"
+        selection = {
+          tagStatus     = "tagged"
+          tagPrefixList = ["base-"]
+          countType     = "imageCountMoreThan"
+          countNumber   = 3
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "Keep the latest 5 images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 5
+        }
+        action = { type = "expire" }
+      },
+    ]
   })
 }
 

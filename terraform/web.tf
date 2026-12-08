@@ -54,6 +54,7 @@ resource "aws_lambdaweb_function_revision" "api" {
 
     environment_variables = {
       TABLE_NAME                    = aws_dynamodb_table.scenes.name
+      SHARES_TABLE_NAME             = aws_dynamodb_table.shares.name
       BUCKET_NAME                   = aws_s3_bucket.this["data"].id
       USER_POOL_ID                  = aws_cognito_user_pool.this.id
       WEB_BUCKET_NAME               = aws_s3_bucket.this["web"].id
@@ -62,7 +63,9 @@ resource "aws_lambdaweb_function_revision" "api" {
       MICROVM_INGRESS_CONNECTOR_ARN = local.network_connectors.ingress
       MICROVM_EGRESS_CONNECTOR_ARN  = local.network_connectors.egress
       SESSION_PORT                  = "8080"
-      TRAIN_MAX_STEPS               = tostring(var.train_max_steps)
+      # セッションのコードの版。違う版で起動したMicroVMは、APIが止めて起動し直す。
+      SESSION_CODE    = aws_s3_object.session.key
+      TRAIN_MAX_STEPS = tostring(var.train_max_steps)
     }
 
     telemetry_config {

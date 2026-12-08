@@ -7,6 +7,8 @@ export class EditSession {
 
   constructor(info: SessionInfo, onMessage: (message: ServerMessage) => void, onClose: () => void) {
     this.socket = new WebSocket(`wss://${info.endpoint}/`, sessionProtocols(info.token, info.port));
+    // MicroVMのトークンはだれが接続したかを含まないので、APIが署名した参加者の証明を最初に送る。
+    this.socket.onopen = () => this.send({ type: "join", ticket: info.ticket });
     this.socket.onmessage = (event) => onMessage(JSON.parse(event.data));
     this.socket.onclose = onClose;
   }

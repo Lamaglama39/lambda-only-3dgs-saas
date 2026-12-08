@@ -1,6 +1,15 @@
 import "./style.css";
 import { accessToken, handleCallback, login, logout, type AuthConfig } from "./auth";
-import { createApi, uploadToS3, uploadVideo, type Api, type Scene, type SceneDetail } from "./api";
+import {
+  ApiError,
+  createApi,
+  uploadToS3,
+  uploadVideo,
+  type Api,
+  type Member,
+  type Scene,
+  type SceneDetail,
+} from "./api";
 import type { ServerMessage, Vec3 } from "./edits";
 import { PIPELINE_STEPS, STATUS_LABELS, failureHint, formatDate, formatDuration, stepStates } from "./format";
 import { EditSession } from "./session";
@@ -113,6 +122,18 @@ function uploadForm(api: Api): HTMLFormElement {
     maxLength: 100,
     ariaLabel: "シーンの名前",
   });
+  const cutout = el("input", { type: "checkbox", name: "cutout" });
+  const cutoutLabel = el(
+    "label",
+    { className: "check" },
+    cutout,
+    el(
+      "span",
+      {},
+      el("strong", {}, "背景を消して物体だけにする"),
+      "カメラを固定して物体を回した動画(ろくろ撮影)は選んでください。周りの景色は消えます",
+    ),
+  );
   const submit = el("button", { className: "button primary", type: "submit", disabled: true }, "アップロード");
   const bar = el("span");
   const progress = el("div", { className: "progress", hidden: true }, bar);
@@ -122,6 +143,7 @@ function uploadForm(api: Api): HTMLFormElement {
     { className: "dropzone" },
     fileInput,
     pick,
+    cutoutLabel,
     el("div", { className: "row" }, title, submit),
     progress,
     status,
@@ -162,7 +184,7 @@ function uploadForm(api: Api): HTMLFormElement {
     submit.disabled = true;
     progress.hidden = false;
     try {
-      const { scene, upload } = await api.createScene(title.value);
+      const { scene, upload } = await api.createScene(title.value, cutout.checked);
       await uploadVideo(upload, video, (ratio) => {
         bar.style.width = `${Math.round(ratio * 100)}%`;
         status.textContent = `アップロード中 ${Math.round(ratio * 100)}%`;
@@ -207,13 +229,16 @@ function tile(scene: Scene): HTMLAnchorElement {
     scene.status === "READY"
       ? `${formatDate(scene.completedAt ?? scene.updatedAt)}に完了`
       : `${formatDate(scene.uploadedAt ?? scene.createdAt)}にアップロード`;
-  return el(
+  const tile = el(
     "a",
     { className: "tile", href: `#/scenes/${scene.sceneId}` },
     thumb,
     el("h3", {}, scene.title),
     el("p", { className: "meta" }, meta),
   );
+  if (scene.role === "member")
+    tile.append(el("p", { className: "meta" }, `${scene.ownerEmail ?? "ほかのユーザー"}が共有`));
+  return tile;
 }
 
 // シーン
@@ -224,15 +249,30 @@ async function showScene(api: Api, id: string): Promise<void> {
   const head = el("div", { className: "scene-head" }, heading, renameButton);
   const stage = el("div", { className: "stage" });
   const panel = el("aside", { className: "panel" });
-  const dialog = deleteDialog(async () => {
-    await api.deleteScene(id);
-    location.hash = "#/";
-  });
+  const deleteDialog = confirmDialog(
+    "このシーンを削除しますか？",
+    "動画、3Dシーン、切り抜いた結果がすべて削除されます。共有した相手も見られなくなります。元には戻せません。",
+    "削除する",
+    async () => {
+      await api.deleteScene(id);
+      location.hash = "#/";
+    },
+  );
+  const leaveDialog = confirmDialog(
+    "このシーンの共有から外れますか？",
+    "一覧に出なくなり、開けなくなります。もう一度見るには、所有者に共有してもらう必要があります。",
+    "共有から外れる",
+    async () => {
+      await api.unshareScene(id, "me");
+      location.hash = "#/";
+    },
+  );
   app.replaceChildren(
     el("a", { className: "crumb", href: "#/" }, "シーン一覧へ戻る"),
     head,
     el("div", { className: "scene-layout" }, stage, panel),
-    dialog,
+    deleteDialog,
+    leaveDialog,
   );
 
   let detail: SceneDetail;
@@ -250,6 +290,8 @@ async function showScene(api: Api, id: string): Promise<void> {
     const { scene } = detail;
     heading.textContent = scene.title;
     document.title = `${scene.title} | Lambda Splat`;
+    // 名前の変更、削除、共有の管理は所有者だけができる。
+    renameButton.hidden = scene.role !== "owner";
     if (scene.status === "READY") {
       if (!viewer) {
         const canvas = el("div", { className: "viewer" });
@@ -316,11 +358,82 @@ async function showScene(api: Api, id: string): Promise<void> {
         );
       }
     }
-    children.push(
-      el("div", { className: "divider" }),
-      el("button", { className: "button danger", type: "button", onclick: () => dialog.showModal() }, "シーンを削除"),
-    );
+    children.push(el("div", { className: "divider" }));
+    if (scene.role === "owner") {
+      children.push(
+        sharePanel(),
+        el("div", { className: "divider" }),
+        el(
+          "button",
+          { className: "button danger", type: "button", onclick: () => deleteDialog.showModal() },
+          "シーンを削除",
+        ),
+      );
+    } else {
+      children.push(
+        el(
+          "button",
+          { className: "button danger", type: "button", onclick: () => leaveDialog.showModal() },
+          "共有から外れる",
+        ),
+      );
+    }
     panel.replaceChildren(...children);
+  }
+
+  /** The owner's list of members, with a form to share with another user by email. */
+  function sharePanel(): HTMLElement {
+    const input = el("input", {
+      className: "input",
+      type: "email",
+      placeholder: "メールアドレス",
+      required: true,
+      maxLength: 254,
+      ariaLabel: "共有する相手のメールアドレス",
+    });
+    const status = el("p", { className: "hint", role: "status" });
+    const form = el(
+      "form",
+      { className: "share-form" },
+      input,
+      el("button", { className: "button secondary", type: "submit" }, "共有"),
+    );
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        const { member } = await api.shareScene(id, input.value);
+        if (!detail.members.some((m) => m.userId === member.userId)) detail.members.push(member);
+        renderPanel();
+      } catch (error) {
+        status.textContent = shareFailure(error);
+      }
+    };
+    const remove = async (member: Member) => {
+      try {
+        await api.unshareScene(id, member.userId);
+        detail.members = detail.members.filter((m) => m.userId !== member.userId);
+        renderPanel();
+      } catch (error) {
+        status.textContent = `共有を外せませんでした。${message(error)}`;
+      }
+    };
+    const members = detail.members.map((member) =>
+      el(
+        "li",
+        {},
+        el("span", {}, member.email),
+        el("button", { className: "button ghost", type: "button", onclick: () => remove(member) }, "外す"),
+      ),
+    );
+    return el(
+      "div",
+      { className: "stack" },
+      el("h2", {}, "共有"),
+      el("p", { className: "hint" }, "共有した相手は、このシーンを見て、切り抜きを一緒に編集できます。"),
+      ...(members.length ? [el("ul", { className: "members" }, ...members)] : []),
+      form,
+      status,
+    );
   }
 
   async function startEditing(): Promise<void> {
@@ -346,15 +459,24 @@ async function showScene(api: Api, id: string): Promise<void> {
     inputs.flat().forEach((input) => (input.oninput = () => viewer!.setPreview(box())));
     viewer!.setPreview(box());
 
+    const participants = el("p", { className: "session-note" });
     const note = el("p", { className: "session-note" });
     const status = el("p", { className: "session-note", role: "status" });
     const onMessage = (msg: ServerMessage) => {
       status.className = msg.type === "error" ? "session-note error" : "session-note";
       if (msg.type === "state") {
         viewer!.setCrops(msg.ops);
-        note.textContent = `開いている画面：${msg.participants}、切り抜き：${msg.ops.length}件`;
+        // だれの切り抜きかを人ごとの件数で出す。共有する前の切り抜きには持ち主がない。
+        const counts = new Map<string, number>();
+        for (const op of msg.ops) {
+          const who = op.email ?? "以前の編集";
+          counts.set(who, (counts.get(who) ?? 0) + 1);
+        }
+        const byWhom = [...counts].map(([who, count]) => `${who} ${count}件`).join("、");
+        participants.textContent = `参加中：${msg.participants.join("、")}`;
+        note.textContent = `切り抜き：${msg.ops.length}件${byWhom ? `(${byWhom})` : ""}`;
       } else if (msg.type === "saved") {
-        status.textContent = "保存しました。編集を終えると、シーンとダウンロードに反映されます。";
+        status.textContent = `${msg.by}が保存しました。編集を終えると、シーンとダウンロードに反映されます。`;
       } else {
         status.textContent = msg.message;
       }
@@ -391,9 +513,10 @@ async function showScene(api: Api, id: string): Promise<void> {
         "div",
         { className: "row-buttons" },
         button("primary", "切り抜く", () => session?.crop({ kind: "crop", ...box() })),
-        button("secondary", "元に戻す", () => session?.undo()),
+        button("secondary", "自分の操作を元に戻す", () => session?.undo()),
         button("secondary", "保存", () => session?.save()),
       ),
+      participants,
       note,
       status,
       el("div", { className: "divider" }),
@@ -405,8 +528,10 @@ async function showScene(api: Api, id: string): Promise<void> {
   function savePreview(): void {
     if (!detail.needsPreview) return;
     // Sparkは読み込んだ後に描く順番を並べ替えるので、少し待ってから写す。その間に視点を動かされたら、次の表示まで待つ。
+    // 裏のタブでは描画が止まり、何も写っていない画像が保存されていたので、実際に描いたフレームが溜まるまで待ち直す。
     timer = window.setTimeout(async () => {
       if (!viewer || viewer.interacted || session) return;
+      if (viewer.framesSinceLoad < 60) return savePreview();
       try {
         const image = await viewer.capture();
         const { upload } = await api.createPreviewUpload(id);
@@ -443,7 +568,10 @@ async function showScene(api: Api, id: string): Promise<void> {
       document.title = `${scene.title} | Lambda Splat`;
       restore();
     };
-    input.onkeydown = (event) => event.key === "Escape" && restore();
+    // on〜のハンドラーがfalseを返すとイベントが取り消されるので、値を返さない(Escape以外のキーが入力できなかった)。
+    input.onkeydown = (event) => {
+      if (event.key === "Escape") restore();
+    };
     head.replaceChildren(form);
     input.select();
   };
@@ -460,10 +588,12 @@ function facts(scene: Scene): HTMLElement {
       : `${formatDuration(Date.now() - Date.parse(uploaded))}経過`;
   const rows: [string, Node | string][] = [
     ["状態", stateBadge(scene.status)],
+    ["所有者", scene.role === "owner" ? "自分" : (scene.ownerEmail ?? "—")],
     ["アップロード", formatDate(uploaded)],
     ["完了", formatDate(scene.completedAt)],
     ["処理時間", elapsed],
     ["フレーム", scene.frameCount ? `${scene.frameCount}枚` : "—"],
+    ["背景", scene.cutout ? "消す(物体だけ)" : "残す"],
   ];
   return el(
     "dl",
@@ -513,6 +643,14 @@ function processingView({ scene, trainingSteps }: SceneDetail): HTMLElement {
   );
 }
 
+function shareFailure(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) return "このメールアドレスのユーザーはいません。";
+  if (error instanceof ApiError && error.status === 400) {
+    return "メールアドレスを確かめてください。所有者自身とは共有できません。";
+  }
+  return `共有できませんでした。${message(error)}`;
+}
+
 function failedView(scene: Scene): HTMLElement {
   return el(
     "div",
@@ -527,14 +665,15 @@ function failedView(scene: Scene): HTMLElement {
   );
 }
 
-function deleteDialog(onConfirm: () => Promise<void>): HTMLDialogElement {
+/** A dialog that asks before an action that cannot be undone from this screen. */
+function confirmDialog(title: string, body: string, action: string, onConfirm: () => Promise<void>): HTMLDialogElement {
   const error = el("p", { className: "error" });
-  const confirmButton = el("button", { className: "button danger-solid", type: "button" }, "削除する");
+  const confirmButton = el("button", { className: "button danger-solid", type: "button" }, action);
   const dialog: HTMLDialogElement = el(
     "dialog",
     {},
-    el("h2", {}, "このシーンを削除しますか？"),
-    el("p", {}, "動画、3Dシーン、切り抜いた結果がすべて削除されます。元には戻せません。"),
+    el("h2", {}, title),
+    el("p", {}, body),
     error,
     el(
       "div",
@@ -549,7 +688,7 @@ function deleteDialog(onConfirm: () => Promise<void>): HTMLDialogElement {
       await onConfirm();
       dialog.close();
     } catch (failure) {
-      error.textContent = `削除できませんでした。${message(failure)}`;
+      error.textContent = `できませんでした。${message(failure)}`;
       confirmButton.disabled = false;
     }
   };

@@ -8,18 +8,36 @@ from synthetic import WIDTH, render_orbit
 
 
 @pytest.fixture(scope="module")
-def reconstruction(tmp_path_factory):
+def work(tmp_path_factory):
     work = tmp_path_factory.mktemp("sfm")
-    images = work / "images"
-    images.mkdir()
+    for folder in ("images", "masks"):
+        (work / folder).mkdir()
     for i, frame in enumerate(render_orbit(24)):
-        cv2.imwrite(str(images / f"frame_{i:05d}.jpg"), frame)
-    return sfm.reconstruct(images, work)
+        cv2.imwrite(str(work / "images" / f"frame_{i:05d}.jpg"), frame)
+        cv2.imwrite(
+            str(work / "masks" / f"frame_{i:05d}.jpg"),
+            np.full(frame.shape[:2], 255, np.uint8),
+        )
+    return work
+
+
+@pytest.fixture(scope="module")
+def reconstruction(work):
+    return sfm.reconstruct(work / "images", work, work / "masks")
 
 
 def test_reconstruct_registers_most_images(reconstruction):
     assert reconstruction.num_reg_images() >= 20
     assert reconstruction.num_points3D() > 500
+
+
+def test_reconstruct_undistorts_the_masks_like_the_images(reconstruction, work):
+    for image in reconstruction.images.values():
+        mask = cv2.imread(
+            str(work / "undistorted_masks" / "images" / image.name),
+            cv2.IMREAD_GRAYSCALE,
+        )
+        assert mask.shape == (image.camera.height, image.camera.width)
 
 
 def test_export_writes_pinhole_cameras_and_points(reconstruction):
@@ -123,8 +141,12 @@ def _camera(center, forward):
 def test_start_view_detects_walking_around_a_subject():
     angles = np.linspace(0, 2 * np.pi, 24, endpoint=False)
     centers = [3 * np.array([np.cos(a), 0.0, np.sin(a)]) for a in angles]
-    cameras = {"images": [_camera(c, -c) for c in centers]}
-    assert sfm.start_view(cameras) == {"mode": "orbit"}
+    # 被写体は原点から少し上(-y)にある。
+    cameras = {"images": [_camera(c, [0.0, -0.5, 0.0] - c) for c in centers]}
+    view = sfm.start_view(cameras)
+    assert view["mode"] == "orbit"
+    np.testing.assert_allclose(view["position"], centers[0], atol=1e-3)
+    np.testing.assert_allclose(view["target"], [0.0, -0.5, 0.0], atol=1e-3)
 
 
 def test_start_view_starts_inside_facing_the_first_frame():

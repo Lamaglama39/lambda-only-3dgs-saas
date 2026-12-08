@@ -33,6 +33,13 @@ class Config:
     init_opacity: float = 0.5
     init_scale: float = 0.1
     seed: int = 0
+    # 8枚に1枚を学習に使わず、学習後のPSNRの計算に使う(3DGSの論文と同じ分け方)。0なら全枚を学習に使う。
+    eval_every: int = 8
+    # 画像ごとの明るさと色の補正。学習率はgsplatのsimple_trainer.pyのapp_opt_lrに合わせる。
+    appearance_lr: float = 1e-3
+    # カメラ位置の微調整。gsplatのsimple_trainer.pyのpose_opt_lrとpose_opt_regに合わせる。
+    pose_lr: float = 1e-5
+    pose_reg: float = 1e-6
 
 
 def knn_distance(points: torch.Tensor, k: int = 3, chunk: int = 4096) -> torch.Tensor:
@@ -83,6 +90,23 @@ def create_optimizers(
     }
 
 
+def rotation_6d(d: torch.Tensor) -> torch.Tensor:
+    """Rotation matrix from the 6D representation (first two rows, Gram-Schmidt) of Zhou et al."""
+    b1 = torch.nn.functional.normalize(d[:3], dim=0)
+    b2 = torch.nn.functional.normalize(d[3:] - (b1 @ d[3:]) * b1, dim=0)
+    return torch.stack([b1, b2, torch.linalg.cross(b1, b2)])
+
+
+def correct_colors(image: torch.Tensor, affines: torch.Tensor, i: int) -> torch.Tensor:
+    """Apply image i's color transform ([N, 3, 4] offsets from identity) to an [H, W, 3] image.
+
+    The mean over all images is removed, because a shift shared by every image is indistinguishable from
+    the Gaussian colors themselves.
+    """
+    offset = affines[i] - affines.mean(0)
+    return image @ (torch.eye(3, device=image.device) + offset[:, :3]).T + offset[:, 3]
+
+
 def train(
     scene_dir: Path,
     output: Path,
@@ -108,32 +132,67 @@ def train(
     state = strategy.initialize_state()
 
     images = [torch.from_numpy(v.image).to(device) for v in views]
+    masks = [
+        None if v.mask is None else torch.from_numpy(v.mask).to(device) for v in views
+    ]
     Ks = [torch.from_numpy(v.K).to(device) for v in views]
     viewmats = [torch.from_numpy(v.world_to_camera).to(device) for v in views]
     rng = np.random.default_rng(config.seed)
+    held_out = (
+        list(range(0, len(views), config.eval_every)) if config.eval_every else []
+    )
+    train_ids = [i for i in range(len(views)) if i not in held_out]
+
+    # 学習に使う画像ごとの色の補正とカメラ位置の補正(単位行列からの差)。出力には含めない。
+    # MCMCStrategyはparamsとoptimizersのキーが一致することを確かめるので、ガウシアンとは別に持つ。
+    affines = torch.zeros((len(train_ids), 3, 4), device=device, requires_grad=True)
+    pose_t = torch.zeros((len(train_ids), 3), device=device, requires_grad=True)
+    pose_r = torch.zeros((len(train_ids), 6), device=device, requires_grad=True)
+    identity_6d = torch.tensor([1.0, 0, 0, 0, 1, 0], device=device)
+    camera_optimizers = [
+        torch.optim.Adam([affines], lr=config.appearance_lr),
+        torch.optim.Adam(
+            [pose_t], lr=config.pose_lr * scale, weight_decay=config.pose_reg
+        ),
+        torch.optim.Adam([pose_r], lr=config.pose_lr, weight_decay=config.pose_reg),
+    ]
+
+    def render(viewmat: torch.Tensor, K: torch.Tensor, image: torch.Tensor, step: int):
+        height, width = image.shape[:2]
+        renders, alphas, info = rasterization(
+            means=params["means"],
+            quats=params["quats"],
+            scales=torch.exp(params["scales"]),
+            opacities=torch.sigmoid(params["opacities"]),
+            colors=torch.cat([params["sh0"], params["shN"]], 1),
+            viewmats=viewmat[None],
+            Ks=K[None],
+            width=width,
+            height=height,
+            sh_degree=min(step // config.sh_degree_interval, config.sh_degree),
+            packed=False,
+        )
+        return renders[0], alphas[0], info
 
     step = 0
     for step in range(config.max_steps):
         if time.monotonic() - started > config.time_budget_seconds:
             logger.warning("time budget exceeded at step %d", step)
             break
-        i = int(rng.integers(len(views)))
-        height, width = images[i].shape[:2]
-        renders, _, info = rasterization(
-            means=params["means"],
-            quats=params["quats"],
-            scales=torch.exp(params["scales"]),
-            opacities=torch.sigmoid(params["opacities"]),
-            colors=torch.cat([params["sh0"], params["shN"]], 1),
-            viewmats=viewmats[i][None],
-            Ks=Ks[i][None],
-            width=width,
-            height=height,
-            sh_degree=min(step // config.sh_degree_interval, config.sh_degree),
-            packed=False,
-        )
-        prediction = renders[0]
+        j = int(rng.integers(len(train_ids)))
+        i = train_ids[j]
+        correction = torch.eye(4, device=device)
+        correction[:3, :3] = rotation_6d(pose_r[j] + identity_6d)
+        correction[:3, 3] = pose_t[j]
+        rendered, alpha, info = render(correction @ viewmats[i], Ks[i], images[i], step)
+        prediction = correct_colors(rendered, affines, j)
         target = images[i].float() / 255.0
+        if masks[i] is not None:
+            # 切り抜いた画像の黒い背景にそのまま合わせると、黒く不透明なガウシアンが背景では誤差にならず、
+            # MCMCがそれを増やして物体が消えた。背景を毎回ランダムな色にして、背景に残るガウシアンを誤差にする。
+            background = torch.tensor(rng.random(3), dtype=torch.float32, device=device)
+            prediction = prediction + (1 - alpha) * background
+            target = target + (1 - masks[i].float()[..., None] / 255.0) * background
         loss = (1 - config.ssim_lambda) * (prediction - target).abs().mean()
         loss = loss + config.ssim_lambda * (
             1 - ssim(prediction.permute(2, 0, 1)[None], target.permute(2, 0, 1)[None])
@@ -142,7 +201,7 @@ def train(
         loss = loss + config.scale_reg * torch.exp(params["scales"]).mean()
         loss.backward()
 
-        for optimizer in optimizers.values():
+        for optimizer in [*optimizers.values(), *camera_optimizers]:
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
         scheduler.step()
@@ -159,12 +218,23 @@ def train(
         if not math.isfinite(loss.item()):
             raise RuntimeError(f"loss diverged at step {step}")
 
+    # 評価の画像は補正なしで描く(ビューアで見るのと同じ条件)。
+    psnrs = []
+    with torch.no_grad():
+        for i in held_out:
+            rendered, _, _ = render(viewmats[i], Ks[i], images[i], step)
+            mse = ((rendered.clamp(0, 1) - images[i].float() / 255.0) ** 2).mean()
+            psnrs.append(-10 * math.log10(max(mse.item(), 1e-10)))
+
     export(params, output)
-    return {
+    stats = {
         "steps": step + 1,
         "numGaussians": len(params["means"]),
         "elapsedSeconds": round(time.monotonic() - started),
     }
+    if psnrs:
+        stats["psnr"] = round(float(np.mean(psnrs)), 2)
+    return stats
 
 
 def export(params: torch.nn.ParameterDict, output: Path) -> None:

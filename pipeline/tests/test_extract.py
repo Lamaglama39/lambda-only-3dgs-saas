@@ -65,3 +65,36 @@ def test_thumbnail_is_the_middle_frame_shrunk(tmp_path):
     image = cv2.imdecode(np.frombuffer(extract.thumbnail_jpeg(paths), np.uint8), 1)
     assert image.shape == (360, 640, 3)
     assert abs(int(image.mean()) - 128) <= 2
+
+
+class FakeSaliencyNet:
+    """Stands in for U^2-Net: returns a fixed 320x320 saliency map."""
+
+    def __init__(self, saliency):
+        self.saliency = saliency
+
+    def setInput(self, blob):
+        assert blob.shape == (1, 3, 320, 320)
+
+    def forward(self):
+        return self.saliency[None, None]
+
+
+def test_cut_out_keeps_only_the_largest_region():
+    saliency = np.zeros((320, 320), np.float32)
+    saliency[100:220, 40:160] = 1.0  # subject
+    saliency[140:160, 260:280] = 1.0  # smaller clutter
+    image = np.full((480, 640, 3), 200, np.uint8)
+    out, mask = extract.cut_out(image, FakeSaliencyNet(saliency))
+    assert out.shape == image.shape and mask.shape == image.shape[:2]
+    assert (out[240, 200] == 200).all() and mask[240, 200] == 255  # inside the subject
+    assert (out[225, 540] == 0).all() and mask[225, 540] == 0  # inside the clutter
+    assert (out[10, 10] == 0).all() and mask[10, 10] == 0
+
+
+def test_cut_out_blacks_out_a_frame_without_a_subject():
+    image = np.full((480, 640, 3), 200, np.uint8)
+    out, mask = extract.cut_out(
+        image, FakeSaliencyNet(np.zeros((320, 320), np.float32))
+    )
+    assert not out.any() and not mask.any()

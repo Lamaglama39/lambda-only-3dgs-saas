@@ -57,11 +57,15 @@ def wait_for(predicate, timeout=20):
 
 def test_pipeline_runs_all_stages_and_waits_for_training(statuses, train_submissions):
     thumbnail = f"scenes/{SCENE}/output/thumbnail.jpg"
-    with runner_with(
-        extract=lambda e, c: {"frameCount": 180, "thumbnailKey": thumbnail}
-    ) as runner:
+    extract_events = []
+
+    def extract(event, context):
+        extract_events.append(event)
+        return {"frameCount": 180, "thumbnailKey": thumbnail}
+
+    with runner_with(extract=extract) as runner:
         arn = runner.run_async(
-            input=json.dumps({"sceneId": SCENE}), execution_timeout=60
+            input=json.dumps({"sceneId": SCENE, "cutout": True}), execution_timeout=60
         )
         wait_for(lambda: train_submissions)
         runner.send_callback_success(
@@ -79,6 +83,7 @@ def test_pipeline_runs_all_stages_and_waits_for_training(statuses, train_submiss
         "CONVERTING",
         "READY",
     ]
+    assert extract_events[0] == {"sceneId": SCENE, "cutout": True}
     assert statuses[1][1]["frameCount"] == 180
     assert statuses[1][1]["thumbnailKey"] == thumbnail
     assert json.loads(statuses[2][1]["startView"]) == {"mode": "orbit"}

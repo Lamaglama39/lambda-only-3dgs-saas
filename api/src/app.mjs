@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
@@ -10,11 +10,15 @@ import {
   RunMicrovmCommand,
   TerminateMicrovmCommand,
 } from "@aws-sdk/client-lambda-microvms";
+import { ListUsersCommand } from "@aws-sdk/client-cognito-identity-provider";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 const REUSABLE_MICROVM_STATES = new Set(["PENDING", "RUNNING", "SUSPENDING", "SUSPENDED"]);
+// CognitoのListUsersのフィルターに入れるので、引用符とバックスラッシュを含むものは受け付けない。
+const EMAIL = /^[^\s@"\\]{1,64}@[^\s@"\\]{1,189}$/;
+const SESSION_TICKET_MS = 60 * 60 * 1000;
 
 /**
  * Build the API app.
@@ -23,9 +27,10 @@ const REUSABLE_MICROVM_STATES = new Set(["PENDING", "RUNNING", "SUSPENDING", "SU
  * @param {import("@aws-sdk/lib-dynamodb").DynamoDBDocumentClient} deps.ddb
  * @param {import("@aws-sdk/client-s3").S3Client} deps.s3
  * @param {import("@aws-sdk/client-lambda-microvms").LambdaMicrovmsClient} deps.microvms
- * @param {Record<string, string>} deps.config table, bucket and MicroVM settings
+ * @param {import("@aws-sdk/client-cognito-identity-provider").CognitoIdentityProviderClient} deps.cognito
+ * @param {Record<string, string>} deps.config tables, bucket, user pool and MicroVM settings
  */
-export function createApp({ verifier, ddb, s3, microvms, config }) {
+export function createApp({ verifier, ddb, s3, microvms, cognito, config }) {
   const app = new Hono().basePath("/api");
 
   app.onError((error, c) => {
@@ -44,16 +49,39 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
     await next();
   });
 
-  /** Load the caller's own scene. Other users' scenes look the same as missing ones. */
-  async function ownScene(c) {
+  /**
+   * Load a scene the caller owns or that is shared with them, with the caller's role ("owner" or "member").
+   * Scenes the caller cannot see look the same as missing ones.
+   */
+  async function sceneFor(c) {
     const sceneId = c.req.param("id");
     if (!UUID.test(sceneId)) return null;
-    const { Item } = await ddb.send(new GetCommand({ TableName: config.table, Key: { sceneId } }));
-    if (!Item || Item.ownerId !== c.get("userId")) return null;
-    return Item;
+    const userId = c.get("userId");
+    const { Item: scene } = await ddb.send(new GetCommand({ TableName: config.table, Key: { sceneId } }));
+    if (!scene) return null;
+    if (scene.ownerId === userId) return { scene, role: "owner" };
+    const { Item: share } = await ddb.send(new GetCommand({ TableName: config.sharesTable, Key: { sceneId, userId } }));
+    return share ? { scene, role: "member" } : null;
+  }
+
+  /** The first user matching a ListUsers filter, as { sub, email }. */
+  async function findUser(filter) {
+    const { Users } = await cognito.send(new ListUsersCommand({ UserPoolId: config.userPoolId, Filter: filter, Limit: 1 })); // prettier-ignore
+    if (!Users?.length) return null;
+    const attributes = Object.fromEntries(Users[0].Attributes.map(({ Name, Value }) => [Name, Value]));
+    return { sub: attributes.sub, email: attributes.email };
+  }
+
+  // アクセストークンにはメールアドレスがないので、Cognitoから引いて覚えておく(メールアドレスは変えない前提)。
+  const emails = new Map();
+  async function emailOf(sub) {
+    const email = emails.get(sub) ?? (await findUser(`sub = "${sub}"`))?.email;
+    if (email) emails.set(sub, email);
+    return email ?? "";
   }
 
   const notFound = (c) => c.json({ message: "not found" }, 404);
+  const ownerOnly = (c) => c.json({ message: "only the owner can do this" }, 403);
   const sign = (key, filename) =>
     getSignedUrl(
       s3,
@@ -66,18 +94,37 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
     );
 
   app.get("/scenes", async (c) => {
-    const { Items } = await ddb.send(
-      new QueryCommand({
-        TableName: config.table,
-        IndexName: "byOwner",
-        KeyConditionExpression: "ownerId = :o",
-        ExpressionAttributeValues: { ":o": c.get("userId") },
-        ScanIndexForward: false,
-      }),
+    const userId = c.get("userId");
+    const [{ Items: owned }, { Items: shares }] = await Promise.all([
+      ddb.send(
+        new QueryCommand({
+          TableName: config.table,
+          IndexName: "byOwner",
+          KeyConditionExpression: "ownerId = :o",
+          ExpressionAttributeValues: { ":o": userId },
+        }),
+      ),
+      ddb.send(
+        new QueryCommand({
+          TableName: config.sharesTable,
+          IndexName: "byUser",
+          KeyConditionExpression: "userId = :u",
+          ExpressionAttributeValues: { ":u": userId },
+        }),
+      ),
+    ]);
+    // shortcut: 共有されたシーンを1件ずつ読む。共有が数百件になったらBatchGetItemにする。
+    const shared = await Promise.all(
+      shares.map(({ sceneId }) => ddb.send(new GetCommand({ TableName: config.table, Key: { sceneId } }))),
     );
+    const items = [
+      ...owned.map((item) => [item, "owner"]),
+      // 共有の後に消されたシーンは飛ばす。
+      ...shared.filter(({ Item }) => Item).map(({ Item }) => [Item, "member"]),
+    ].sort(([a], [b]) => b.createdAt.localeCompare(a.createdAt));
     const scenes = await Promise.all(
-      Items.map(async (item) => ({
-        ...publicScene(item),
+      items.map(async ([item, role]) => ({
+        ...publicScene(item, role),
         // ビューアで撮った最初の視点の画像があればそれ、なければ動画のフレームを出す。
         thumbnailUrl: item.previewKey || item.thumbnailKey ? await sign(item.previewKey ?? item.thumbnailKey) : null,
       })),
@@ -94,6 +141,8 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
       sceneId: randomUUID(),
       ownerId: c.get("userId"),
       title,
+      // 物体だけを切り抜くか(ろくろ撮影など)。extractが背景を黒にする。
+      cutout: body.cutout === true,
       status: "UPLOADING",
       createdAt: now,
       updatedAt: now,
@@ -108,15 +157,17 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
       ],
       Expires: 15 * 60,
     });
-    return c.json({ scene: publicScene(scene), upload }, 201);
+    return c.json({ scene: publicScene(scene, "owner"), upload }, 201);
   });
 
   app.get("/scenes/:id", async (c) => {
-    const scene = await ownScene(c);
-    if (!scene) return notFound(c);
+    const access = await sceneFor(c);
+    if (!access) return notFound(c);
+    const { scene, role } = access;
     const ready = scene.status === "READY" && scene.sogKey;
     return c.json({
-      scene: publicScene(scene),
+      scene: publicScene(scene, role),
+      members: (await sharesOf(scene.sceneId)).map(({ userId, email }) => ({ userId, email })),
       // 生成の進み具合(progressのステップ数)を割合で出すための上限。
       trainingSteps: Number(config.trainingSteps),
       // ビューアの最初の視点。自分を中心に回って撮ったシーンは、撮影した位置から見回す。
@@ -136,7 +187,7 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
   });
 
   app.post("/scenes/:id/preview", async (c) => {
-    const scene = await ownScene(c);
+    const { scene } = (await sceneFor(c)) ?? {};
     if (!scene) return notFound(c);
     if (scene.status !== "READY") return c.json({ message: "the scene is not ready" }, 409);
     // 画像は数十KBあり、WAFの本文の大きさの制限(8KB)にかかるため、APIを通さずS3へ直接送らせる。
@@ -153,7 +204,7 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
   });
 
   app.put("/scenes/:id/preview", async (c) => {
-    const scene = await ownScene(c);
+    const { scene } = (await sceneFor(c)) ?? {};
     if (!scene) return notFound(c);
     if (scene.status !== "READY") return c.json({ message: "the scene is not ready" }, 409);
     const key = previewKey(scene.sceneId);
@@ -175,8 +226,10 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
   });
 
   app.patch("/scenes/:id", async (c) => {
-    const scene = await ownScene(c);
-    if (!scene) return notFound(c);
+    const access = await sceneFor(c);
+    if (!access) return notFound(c);
+    if (access.role !== "owner") return ownerOnly(c);
+    const { scene } = access;
     const body = await c.req.json().catch(() => ({}));
     const fields = {};
     if (typeof body.title === "string" && body.title.trim()) fields.title = body.title.trim().slice(0, 100);
@@ -196,12 +249,14 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
         ReturnValues: "ALL_NEW",
       }),
     );
-    return c.json({ scene: publicScene(Attributes) });
+    return c.json({ scene: publicScene(Attributes, "owner") });
   });
 
   app.delete("/scenes/:id", async (c) => {
-    const scene = await ownScene(c);
-    if (!scene) return notFound(c);
+    const access = await sceneFor(c);
+    if (!access) return notFound(c);
+    if (access.role !== "owner") return ownerOnly(c);
+    const { scene } = access;
     if (scene.microvmId) {
       await microvms.send(new TerminateMicrovmCommand({ microvmIdentifier: scene.microvmId })).catch((error) => {
         console.warn("terminate failed", error.name);
@@ -211,11 +266,69 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
       await deletePrefix(s3, config.bucket, prefix);
     }
     await ddb.send(new DeleteCommand({ TableName: config.table, Key: { sceneId: scene.sceneId } }));
+    // シーンを先に消す。共有が残っても、一覧は消えたシーンを飛ばす。
+    for (const { userId } of await sharesOf(scene.sceneId)) {
+      await ddb.send(new DeleteCommand({ TableName: config.sharesTable, Key: { sceneId: scene.sceneId, userId } }));
+    }
+    return c.body(null, 204);
+  });
+
+  async function sharesOf(sceneId) {
+    const { Items } = await ddb.send(
+      new QueryCommand({
+        TableName: config.sharesTable,
+        KeyConditionExpression: "sceneId = :s",
+        ExpressionAttributeValues: { ":s": sceneId },
+      }),
+    );
+    return Items;
+  }
+
+  app.post("/scenes/:id/shares", async (c) => {
+    const access = await sceneFor(c);
+    if (!access) return notFound(c);
+    if (access.role !== "owner") return ownerOnly(c);
+    const { scene } = access;
+    const body = await c.req.json().catch(() => ({}));
+    const email = typeof body.email === "string" ? body.email.trim() : "";
+    if (!EMAIL.test(email)) return c.json({ message: "a valid email is required" }, 400);
+    const user = await findUser(`email = "${email}"`);
+    if (!user) return c.json({ message: "no user has this email" }, 404);
+    if (user.sub === scene.ownerId) return c.json({ message: "the owner cannot be added" }, 400);
+    await ddb.send(
+      new PutCommand({
+        TableName: config.sharesTable,
+        Item: { sceneId: scene.sceneId, userId: user.sub, email: user.email, sharedAt: new Date().toISOString() },
+      }),
+    );
+    // 共有されたユーザーの画面に所有者を出すため、初めて共有したときに所有者のメールアドレスを入れる。
+    if (!scene.ownerEmail) {
+      await ddb.send(
+        new UpdateCommand({
+          TableName: config.table,
+          Key: { sceneId: scene.sceneId },
+          UpdateExpression: "SET ownerEmail = :e",
+          ConditionExpression: "attribute_exists(sceneId)",
+          ExpressionAttributeValues: { ":e": await emailOf(scene.ownerId) },
+        }),
+      );
+    }
+    return c.json({ member: { userId: user.sub, email: user.email } }, 201);
+  });
+
+  app.delete("/scenes/:id/shares/:userId", async (c) => {
+    const access = await sceneFor(c);
+    if (!access) return notFound(c);
+    // 画面は自分のユーザーID(sub)を知らないので、meで自分を指せるようにする。
+    const userId = c.req.param("userId") === "me" ? c.get("userId") : c.req.param("userId");
+    // 共有されたユーザーは、自分の共有だけ外せる(共有から外れる)。
+    if (access.role !== "owner" && userId !== c.get("userId")) return ownerOnly(c);
+    await ddb.send(new DeleteCommand({ TableName: config.sharesTable, Key: { sceneId: access.scene.sceneId, userId } })); // prettier-ignore
     return c.body(null, 204);
   });
 
   app.post("/scenes/:id/session", async (c) => {
-    const scene = await ownScene(c);
+    const { scene } = (await sceneFor(c)) ?? {};
     if (!scene) return notFound(c);
     if (scene.status !== "READY") return c.json({ message: "the scene is not ready" }, 409);
 
@@ -228,18 +341,27 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
         allowedPorts: [{ port: Number(config.sessionPort) }],
       }),
     );
+    const userId = c.get("userId");
     return c.json({
       endpoint: microvm.endpoint,
       token: authToken["X-aws-proxy-auth"],
       port: Number(config.sessionPort),
+      ticket: signTicket({ sub: userId, email: await emailOf(userId), exp: Date.now() + SESSION_TICKET_MS }, microvm.secret), // prettier-ignore
     });
   });
 
+  /** The scene's MicroVM with its ticket secret, when it can be reused. */
   async function currentMicrovm(scene) {
     if (!scene.microvmId) return null;
     try {
       const microvm = await microvms.send(new GetMicrovmCommand({ microvmIdentifier: scene.microvmId }));
-      return REUSABLE_MICROVM_STATES.has(microvm.state) ? microvm : null;
+      if (!REUSABLE_MICROVM_STATES.has(microvm.state)) return null;
+      // 停止中のMicroVMは、起動したときのコードのまま再開する。セッションのコードを更新した後は起動し直す。
+      if (scene.microvmCode !== config.sessionCode || !scene.sessionSecret) {
+        await microvms.send(new TerminateMicrovmCommand({ microvmIdentifier: scene.microvmId }));
+        return null;
+      }
+      return { ...microvm, secret: scene.sessionSecret };
     } catch (error) {
       if (error.name === "ResourceNotFoundException") return null;
       throw error;
@@ -247,6 +369,8 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
   }
 
   async function startMicrovm(scene) {
+    // 参加者の証明(ticket)の署名の鍵。MicroVMごとに作り、MicroVMにはrunフックで渡す。
+    const secret = randomBytes(32).toString("base64url");
     const microvm = await microvms.send(
       new RunMicrovmCommand({
         imageIdentifier: config.microvmImageArn,
@@ -262,6 +386,7 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
           bucket: config.bucket,
           table: config.table,
           region: config.region,
+          sessionSecret: secret,
         }),
       }),
     );
@@ -271,12 +396,17 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
         new UpdateCommand({
           TableName: config.table,
           Key: { sceneId: scene.sceneId },
-          UpdateExpression: "SET microvmId = :new",
+          UpdateExpression: "SET microvmId = :new, microvmCode = :code, sessionSecret = :secret",
           ConditionExpression: scene.microvmId ? "microvmId = :old" : "attribute_not_exists(microvmId)",
-          ExpressionAttributeValues: { ":new": microvm.microvmId, ...(scene.microvmId && { ":old": scene.microvmId }) },
+          ExpressionAttributeValues: {
+            ":new": microvm.microvmId,
+            ":code": config.sessionCode,
+            ":secret": secret,
+            ...(scene.microvmId && { ":old": scene.microvmId }),
+          },
         }),
       );
-      return microvm;
+      return { ...microvm, secret };
     } catch (error) {
       if (error.name !== "ConditionalCheckFailedException") throw error;
       await microvms.send(new TerminateMicrovmCommand({ microvmIdentifier: microvm.microvmId }));
@@ -292,9 +422,15 @@ export function createApp({ verifier, ddb, s3, microvms, config }) {
 
 const previewKey = (sceneId) => `scenes/${sceneId}/output/preview.jpg`;
 
-function publicScene(item) {
-  const { sceneId, title, status, progress, error, frameCount, createdAt, uploadedAt, completedAt, updatedAt } = item;
-  return { sceneId, title, status, progress, error, frameCount, createdAt, uploadedAt, completedAt, updatedAt };
+function publicScene(item, role) {
+  const { sceneId, title, cutout, status, progress, error, frameCount, ownerEmail, createdAt, uploadedAt, completedAt, updatedAt } = item; // prettier-ignore
+  return { sceneId, title, cutout, status, progress, error, frameCount, ownerEmail, role, createdAt, uploadedAt, completedAt, updatedAt }; // prettier-ignore
+}
+
+/** Sign who joins the editing session, for the MicroVM to check (session/src/ticket.mjs). exp is in epoch milliseconds. */
+function signTicket(user, secret) {
+  const body = Buffer.from(JSON.stringify(user)).toString("base64url");
+  return `${body}.${createHmac("sha256", secret).update(body).digest("base64url")}`;
 }
 
 /** Content-Disposition that saves the file under the given name, encoded per RFC 5987 so Japanese titles work. */

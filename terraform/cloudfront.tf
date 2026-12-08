@@ -99,6 +99,13 @@ resource "aws_cloudfront_distribution" "this" {
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
   }
 
+  # 4xxの応答は既定で10秒キャッシュされ、共有された直後にシーンを開くと、共有の前の404が返った。
+  # キャッシュキーにはAuthorizationヘッダーが入るので、ほかのユーザーには返らない。
+  custom_error_response {
+    error_code            = 404
+    error_caching_min_ttl = 0
+  }
+
   restrictions {
     geo_restriction {
       restriction_type = "none"

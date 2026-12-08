@@ -1,15 +1,44 @@
+# Terraform(状態、変数の値、プラン、ローカルの上書き)
 .terraform/
 *.tfstate
 *.tfstate.*
-terraform.tfvars
+*.tfvars
+*.tfvars.json
 *.tfplan
 tfplan
-*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# 認証情報や鍵
+.env
+.env.*
+*.pem
+*.key
+
+# ビルドとキャッシュ
 build/
 node_modules/
 dist/
 __pycache__/
 .venv/
+.pytest_cache/
+.ruff_cache/
+*.log
+
+# 撮影した動画と、生成した3Dシーンやモデル(個人や撮影場所が写るので入れない)
+# iPhoneの.MOVなど大文字の拡張子もあり、Linuxでは大文字と小文字を区別するので、どちらにも合わせる。
+*.[mM][pP]4
+*.[mM][oO][vV]
+*.[pP][lL][yY]
+*.[sS][oO][gG]
+*.[sS][pP][zZ]
+*.[oO][nN][nN][xX]
+
+# 手元の環境と作業メモ
 .DS_Store
 .claude/
 .tmp/

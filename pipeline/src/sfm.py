@@ -67,10 +67,13 @@ def set_focal_prior(database: Path) -> None:
         db.close()
 
 
-def reconstruct(image_dir: Path, work_dir: Path) -> pycolmap.Reconstruction:
+def reconstruct(
+    image_dir: Path, work_dir: Path, mask_dir: Path | None = None
+) -> pycolmap.Reconstruction:
     """Run feature extraction, sequential and loop matching and mapping, then undistort the images.
 
-    Returns the undistorted (PINHOLE) reconstruction stored under work_dir/undistorted.
+    Returns the undistorted (PINHOLE) reconstruction stored under work_dir/undistorted. With mask_dir
+    (masks named like the images), the masks are undistorted the same way into work_dir/undistorted_masks/images.
     """
     database = work_dir / "database.db"
     extraction = pycolmap.FeatureExtractionOptions()
@@ -130,6 +133,10 @@ def reconstruct(image_dir: Path, work_dir: Path) -> pycolmap.Reconstruction:
     best.write(best_dir)
     undistorted = work_dir / "undistorted"
     pycolmap.undistort_images(undistorted, best_dir, image_dir, output_type="COLMAP")
+    if mask_dir:
+        pycolmap.undistort_images(
+            work_dir / "undistorted_masks", best_dir, mask_dir, output_type="COLMAP"
+        )
     return pycolmap.Reconstruction(undistorted / "sparse")
 
 
@@ -192,9 +199,11 @@ def align_up(cameras: dict, points: np.ndarray) -> None:
 def start_view(cameras: dict) -> dict:
     """Classify the capture and return where the viewer should start.
 
-    Returns {"mode": "orbit"} when the cameras look toward their common center (walking around a
-    subject), or {"mode": "inside", "position": [...], "target": [...]} when they look away from it
-    (turning around on the spot): start at the average camera position, facing the first frame.
+    Returns {"mode": "orbit", "position": [...], "target": [...]} when the cameras look toward their
+    common center (walking around a subject): start at the first camera, facing the point closest to
+    every camera's line of sight. Returns {"mode": "inside", "position": [...], "target": [...]} when
+    they look away from it (turning around on the spot): start at the average camera position, facing
+    the first frame.
     """
     poses = [np.array(c["worldToCamera"]) for c in cameras["images"]]
     centers = np.array([-p[:3, :3].T @ p[:3, 3] for p in poses])
@@ -209,7 +218,17 @@ def start_view(cameras: dict) -> dict:
         -1.0,
     )
     if np.mean(cosines < 0) <= 0.5:
-        return {"mode": "orbit"}
+        # ビューアが全ガウシアンの範囲から視点を決めると、部屋の外に散ったガウシアンで範囲が広がり、
+        # 何もない暗い所から見ることになった。最初のフレームの位置から、全カメラの視線にいちばん近い点を見る。
+        across = np.eye(3) - forwards[:, :, None] * forwards[:, None, :]
+        target = np.linalg.lstsq(
+            across.sum(axis=0), np.einsum("nij,nj->i", across, centers), rcond=None
+        )[0]
+        return {
+            "mode": "orbit",
+            "position": centers[0].round(4).tolist(),
+            "target": target.round(4).tolist(),
+        }
     return {
         "mode": "inside",
         "position": middle.round(4).tolist(),
@@ -225,24 +244,31 @@ def handler(event, context):
     work = Path("/tmp") / scene_id
     shutil.rmtree(work, ignore_errors=True)
     try:
-        images = work / "images"
-        images.mkdir(parents=True)
+        # masksは物体を切り抜いたシーンにだけある。
         keys = [
             obj["Key"]
+            for folder in ("images", "masks")
             for page in s3.get_paginator("list_objects_v2").paginate(
-                Bucket=bucket, Prefix=f"{prefix}/images/"
+                Bucket=bucket, Prefix=f"{prefix}/{folder}/"
             )
             for obj in page.get("Contents", [])
         ]
+        for folder in ("images", "masks"):
+            (work / folder).mkdir(parents=True)
         with ThreadPoolExecutor(max_workers=16) as pool:
             list(
                 pool.map(
-                    lambda k: s3.download_file(bucket, k, str(images / Path(k).name)),
+                    lambda k: s3.download_file(
+                        bucket, k, str(work / Path(k).parent.name / Path(k).name)
+                    ),
                     keys,
                 )
             )
 
-        reconstruction = reconstruct(images, work)
+        masks = work / "masks"
+        reconstruction = reconstruct(
+            work / "images", work, masks if any(masks.iterdir()) else None
+        )
         cameras, points = export(reconstruction)
         align_up(cameras, points)
         out = work / "out"
@@ -255,8 +281,12 @@ def handler(event, context):
             (out / "points.npy", f"{prefix}/sfm/points.npy"),
         ]
         uploads += [
-            (p, f"{prefix}/sfm/images/{p.name}")
-            for p in sorted((work / "undistorted" / "images").glob("*"))
+            (p, f"{prefix}/sfm/{folder}/{p.name}")
+            for folder, source in [
+                ("images", "undistorted"),
+                ("masks", "undistorted_masks"),
+            ]
+            for p in sorted((work / source / "images").glob("*"))
         ]
         with ThreadPoolExecutor(max_workers=16) as pool:
             list(pool.map(lambda u: s3.upload_file(str(u[0]), bucket, u[1]), uploads))

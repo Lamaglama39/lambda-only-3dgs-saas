@@ -22,8 +22,11 @@ def handler(event, context: DurableContext):
     payload = {"sceneId": scene_id}
     try:
         set_status(context, scene_id, "EXTRACTING")
+        # 物体だけを切り抜くか(アップロード時に選ぶ)。切り抜くのはextractだけで、後の段階は同じ処理になる。
         extracted = context.invoke(
-            os.environ["EXTRACT_FUNCTION"], payload, name="extract"
+            os.environ["EXTRACT_FUNCTION"],
+            {**payload, "cutout": event.get("cutout", False)},
+            name="extract",
         )
 
         set_status(

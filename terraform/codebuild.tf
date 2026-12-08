@@ -26,7 +26,9 @@ locals {
           # applyが待っている間に認証が切れると、次のapplyで同じタグをもう一度ビルドする。リポジトリはIMMUTABLEで
           # pushが失敗するので(学習のイメージは約90分かけた後に)、すでにあるタグはビルドもpushもしない。
           # LambdaはOCIのimage index(attestation付き)を受け付けないため、provenanceを無効にして単一マニフェストにする。
-          - docker manifest inspect "$REPOSITORY_URI:$IMAGE_TAG" > /dev/null 2>&1 || docker build --provenance=false --platform linux/amd64 --build-arg BASE_IMAGE="$BASE_IMAGE" -t "$REPOSITORY_URI:$IMAGE_TAG" .
+          # 学習のイメージは、土台(base.Dockerfile、タグはBASE_TAG)がまだなければ先にビルドしてpushする。
+          - if [ -n "$BASE_TAG" ] && ! docker manifest inspect "$REPOSITORY_URI:$BASE_TAG" > /dev/null 2>&1; then docker build --provenance=false --platform linux/amd64 --build-arg BASE_IMAGE="$BASE_IMAGE" -f base.Dockerfile -t "$REPOSITORY_URI:$BASE_TAG" . && docker push "$REPOSITORY_URI:$BASE_TAG"; fi
+          - docker manifest inspect "$REPOSITORY_URI:$IMAGE_TAG" > /dev/null 2>&1 || docker build --provenance=false --platform linux/amd64 --build-arg BASE_IMAGE="$BASE_IMAGE" --build-arg TRAIN_BASE="$REPOSITORY_URI:$BASE_TAG" -t "$REPOSITORY_URI:$IMAGE_TAG" .
       post_build:
         commands:
           - docker manifest inspect "$REPOSITORY_URI:$IMAGE_TAG" > /dev/null 2>&1 || docker push "$REPOSITORY_URI:$IMAGE_TAG"
@@ -84,6 +86,15 @@ resource "aws_codebuild_project" "image" {
     environment_variable {
       name  = "BASE_IMAGE"
       value = each.value.base_image
+    }
+
+    dynamic "environment_variable" {
+      for_each = each.value.base_tag == null ? [] : [each.value.base_tag]
+
+      content {
+        name  = "BASE_TAG"
+        value = environment_variable.value
+      }
     }
   }
 

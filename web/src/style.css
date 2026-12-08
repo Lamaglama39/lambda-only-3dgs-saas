@@ -235,6 +235,29 @@ main {
   text-decoration: underline;
 }
 
+.dropzone .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.dropzone .check input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.dropzone .check span {
+  color: var(--muted);
+}
+
+.dropzone .check strong {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .dropzone .row {
   display: flex;
   gap: 10px;
@@ -777,4 +800,37 @@ dialog .row-buttons {
   .progress > span {
     transition: none;
   }
+}
+
+/* 共有 */
+
+.members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.members li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.share-form {
+  display: flex;
+  gap: 8px;
+}
+
+.share-form .input {
+  flex: 1;
+  min-width: 0;
 }
