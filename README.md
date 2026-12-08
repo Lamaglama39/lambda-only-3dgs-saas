@@ -25,7 +25,7 @@ docs/         資料
 - uv、Python 3.13
 - Node.js 24以上
 - AWSの認証情報と、東京リージョンでGPU(Running On-Demand G and VT instances)のクォータ
-- AWS CLI(ログインするユーザーを作るときに使う)
+- AWS CLI(ログインするユーザーの作成と、削除のときにMicroVMを止めるのに使う)
 
 ## テスト
 
@@ -50,6 +50,17 @@ terraform -chdir=terraform apply
 ```bash
 make user EMAIL=you@example.com
 ```
+
+## 削除
+
+作ったリソースはすべて、次のコマンドで消えます。
+
+```bash
+terraform -chdir=terraform destroy
+```
+
+- S3のバケットとECRのリポジトリは、中に残ったファイルやイメージごと消します(`force_destroy`、`force_delete`)
+- 編集のときにAPIが起動したMicroVMはTerraformの管理外です。止まっていないものが残るとMicroVMのイメージを消せないので、イメージを消す前にAWS CLIで止めます
 
 ## 資料
 
