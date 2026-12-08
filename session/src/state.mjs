@@ -11,16 +11,19 @@ export class EditState {
   }
 
   /**
-   * Apply a client message. Returns true when the history changed.
+   * Apply a client message from a participant. Returns true when the history changed.
    * @param {{type: string, op?: object}} message
+   * @param {{sub: string, email: string}} user
    */
-  apply(message) {
+  apply(message, user) {
     if (message.type === "undo") {
-      if (!this.ops.length) return false;
-      this.ops.pop();
+      // ほかの人の切り抜きを消さないように、自分の最後の切り抜きを消す。持ち主のない以前の切り抜きは、だれでも消せる。
+      const index = this.ops.findLastIndex((op) => !op.by || op.by === user.sub);
+      if (index < 0) return false;
+      this.ops.splice(index, 1);
     } else if (message.type === "op") {
       if (this.ops.length >= MAX_OPS) throw new Error(`at most ${MAX_OPS} operations are allowed`);
-      this.ops.push(validateCrop(message.op));
+      this.ops.push({ ...validateCrop(message.op), by: user.sub, email: user.email });
     } else {
       throw new Error(`unknown message type: ${message.type}`);
     }

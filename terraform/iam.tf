@@ -133,6 +133,19 @@ data "aws_iam_policy_document" "api" {
     resources = [local.table_arn, "${local.table_arn}/index/byOwner"]
   }
 
+  statement {
+    sid       = "Shares"
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+    resources = [aws_dynamodb_table.shares.arn, "${aws_dynamodb_table.shares.arn}/index/byUser"]
+  }
+
+  # 共有する相手をメールアドレスから探し、参加者のメールアドレスを引く(アクセストークンにはメールアドレスがない)。
+  statement {
+    sid       = "FindUsers"
+    actions   = ["cognito-idp:ListUsers"]
+    resources = [aws_cognito_user_pool.this.arn]
+  }
+
   # 署名付きPOSTで動画とビューアのサムネイルを受け取る。署名付きURLで.sog、ダウンロード用の.ply、サムネイルを配る。
   statement {
     sid     = "SignUploadsAndDownloads"

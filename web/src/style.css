@@ -801,3 +801,36 @@ dialog .row-buttons {
     transition: none;
   }
 }
+
+/* 共有 */
+
+.members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.members li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.share-form {
+  display: flex;
+  gap: 8px;
+}
+
+.share-form .input {
+  flex: 1;
+  min-width: 0;
+}

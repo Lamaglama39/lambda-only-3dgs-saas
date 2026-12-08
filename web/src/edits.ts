@@ -10,9 +10,12 @@ export type CropOp = { kind: "crop"; min: Vec3; max: Vec3 };
 export type StartView =
   { mode: "orbit"; position?: Vec3; target?: Vec3 } | { mode: "inside"; position: Vec3; target: Vec3 };
 
+/** A crop in the session, with who made it (crops from before sharing have no owner). */
+export type SessionOp = CropOp & { by?: string; email?: string };
+
 export type ServerMessage =
-  | { type: "state"; ops: CropOp[]; revision: number; participants: number }
-  | { type: "saved"; editedSogKey: string; revision: number }
+  | { type: "state"; ops: SessionOp[]; revision: number; participants: string[] }
+  | { type: "saved"; editedSogKey: string; revision: number; by: string }
   | { type: "error"; message: string };
 
 /** Center and half size of an axis-aligned box, which is how Spark's box SDF is sized. */
