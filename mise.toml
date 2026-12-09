@@ -1,0 +1,14 @@
+# 開発とデプロイに使うツール。`mise install`で入る。
+[tools]
+terraform = "1.16"
+# Lambdaのランタイム(Node.js 24、Python 3.13)に合わせる。
+node = "24"
+python = "3.13"
+# 既定の取得元(aqua)では、mise 2026.9.4で署名の確認(GitHubのartifact attestations)が失敗して入らなかったため、
+# GitHubのリリースから取る。
+"github:astral-sh/uv" = "0.12"
+aws-cli = "2"
+
+[settings]
+# 公開直後の版(乗っ取られたアカウントから公開された版など)を避けるため、公開から7日以上経った版だけを入れる。
+minimum_release_age = "7d"
