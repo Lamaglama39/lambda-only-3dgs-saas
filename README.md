@@ -24,8 +24,15 @@ docs/         資料
 - Terraform 1.14以上
 - uv、Python 3.13
 - Node.js 24以上
-- AWSの認証情報と、東京リージョンでGPU(Running On-Demand G and VT instances)のクォータ
 - AWS CLI(ログインするユーザーの作成と、削除のときにMicroVMを止めるのに使う)
+- AWSの認証情報と、東京リージョンでGPU(Running On-Demand G and VT instances)のクォータ
+
+[mise](https://mise.jdx.dev/)を使うと、ツールをまとめて入れられます(バージョンは`mise.toml`)。`mise trust`は、このフォルダの設定(公開から7日以上経った版だけを入れる)を読ませるために最初に1回だけ実行します。
+
+```bash
+mise trust
+mise install
+```
 
 ## テスト
 
